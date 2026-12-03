@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>工作室打卡集點卡</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700;900&family=DM+Serif+Display&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg:       #d8d1c7;
+            --bg-card:  #cec6ba;
+            --bg-deep:  #c8bfb2;
+            --navy:     #2a3560;
+            --navy-mid: #3d4f82;
+            --navy-lt:  #5a6fa0;
+            --navy-dim: rgba(42,53,96,0.12);
+            --ink:      #1e2847;
+            --muted:    rgba(42,53,96,0.45);
+            --border:   rgba(42,53,96,0.18);
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: var(--bg);
+            color: var(--navy);
+            min-height: 100vh;
+            padding-bottom: 3rem;
+            position: relative;
+            overflow-x: hidden;
+        }
+
+        /* ── Background decorative SVG canvas ── */
+        #bg-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 0;
+            opacity: 0.22;
+        }
+
+        /* ── Everything sits above bg ── */
+        nav, main, #admin-panel,
+        #scanner-modal, #admin-login-modal {
+            position: relative;
+            z-index: 1;
+        }
+
+        /* ── Nav ── */
+        .nav-wrap {
+            background: rgba(216,209,199,0.82);
+            backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--border);
+        }
+
+        /* ── Cards / panels ── */
+        .card {
+            background: rgba(220,213,204,0.70);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            backdrop-filter: blur(6px);
+        }
+
+        /* ── Stamp grid cell ── */
+        .stamp-cell {
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            background: rgba(216,209,199,0.50);
+            transition: all 0.2s;
+        }
+        .stamp-cell.stamped {
+            background: rgba(42,53,96,0.08);
+            border-color: rgba(42,53,96,0.35);
+        }
+
+        /* ── Stamp badge animation ── */
+        .stamp-animation {
+            animation: popIn 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+        @keyframes popIn {
+            0%   { transform: scale(2.2) rotate(-15deg); opacity: 0; }
+            100% { transform: scale(1)   rotate(-8deg);  opacity: 1; }
+        }
+
+        /* ── Buttons ── */
+        .btn-primary {
+            background: var(--navy);
+            color: #d8d1c7;
+            border-radius: 14px;
+            font-weight: 700;
+            transition: background 0.15s, transform 0.1s;
+        }
+        .btn-primary:hover  { background: var(--navy-mid); }
+        .btn-primary:active { transform: scale(0.97); }
+
+        .btn-ghost {
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--navy);
+            border-radius: 10px;
+            font-weight: 500;
+            transition: background 0.15s;
+        }
+        .btn-ghost:hover { background: var(--navy-dim); }
+
+        /* ── Tab buttons ── */
+        .tab-active {
+            background: var(--navy);
+            color: #d8d1c7;
+            border-radius: 8px;
+        }
+        .tab-inactive {
+            color: var(--muted);
+        }
+
+        /* ── Progress bar ── */
+        .progress-track {
+            background: var(--navy-dim);
+            border-radius: 99px;
+            height: 6px;
+            overflow: hidden;
+        }
+        .progress-fill {
+            background: var(--navy);
+            height: 100%;
+            border-radius: 99px;
+            transition: width 0.5s ease;
+        }
+
+        /* ── Dot-matrix wave (decorative, pure CSS) ── */
+        .dot-wave {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+        }
+        .dot-wave span {
+            display: block;
+            width: 3px;
+            border-radius: 2px;
+            background: var(--navy);
+            opacity: 0.5;
+        }
+
+        /* ── Input ── */
+        input[type="text"], input[type="password"] {
+            background: rgba(216,209,199,0.6);
+            border: 1px solid var(--border);
+            color: var(--ink);
+            border-radius: 10px;
+            padding: 0.5rem 0.75rem;
+            font-size: 0.85rem;
+            outline: none;
+            transition: border-color 0.15s;
+        }
+        input[type="text"]:focus,
+        input[type="password"]:focus { border-color: var(--navy-mid); }
+
+        /* ── Admin table ── */
+        .admin-table th { color: var(--muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; }
+        .admin-table td { font-size: 0.75rem; color: var(--navy); border-top: 1px solid var(--border); }
+
+        /* ── Reward card ── */
+        .reward-locked  { opacity: 0.5; cursor: not-allowed; }
+        .reward-unlocked { background: var(--navy); color: #d8d1c7; }
+
+        /* ── Scrollbar ── */
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--navy-dim); border-radius: 4px; }
+    </style>
+</head>
+
+<body>
+
+<!-- ═══════════════════════════════════════════
+     Background: Lissajous curves + dot waves
+     (pure SVG, mirrors the design reference)
+════════════════════════════════════════════ -->
+<svg id="bg-canvas" viewBox="0 0 800 900" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <style>
+      .lc { fill:none; stroke:#2a3560; stroke-width:0.6; }
+    </style>
+  </defs>
+  <!-- Lissajous-style interlacing ribbon (approximated with many arcs) -->
+  <g opacity="0.55">
+    <ellipse cx="400" cy="420" rx="195" ry="130" class="lc" transform="rotate(0 400 420)"/>
+    <ellipse cx="400" cy="420" rx="195" ry="130" class="lc" transform="rotate(20 400 420)"/>
+    <ellipse cx="400" cy="420" rx="195" ry="130" class="lc" transform="rotate(40 400 420)"/>
+    <ellipse cx="400" cy="420" rx="195" ry="130" class="lc" transform="rotate(60 400 420)"/>
+    <ellipse cx="400" cy="420" rx="195" ry="130" class="lc" transform="rotate(80 400 420)"/>
+    <ellipse cx="400" cy="420" rx="195" ry="130" class="lc" transform="rotate(100 400 420)"/>
+    <ellipse cx="400" cy="420" rx="195" ry="130" class="lc" transform="rotate(120 400 420)"/>
+    <ellipse cx="400" cy="420" rx="195" ry="130" class="lc" transform="rotate(140 400 420)"/>
+    <ellipse cx="400" cy="420" rx="195" ry="130" class="lc" transform="rotate(160 400 420)"/>
+
+    <ellipse cx="400" cy="420" rx="155" ry="100" class="lc" transform="rotate(10 400 420)"/>
+    <ellipse cx="400" cy="420" rx="155" ry="100" class="lc" transform="rotate(30 400 420)"/>
+    <ellipse cx="400" cy="420" rx="155" ry="100" class="lc" transform="rotate(50 400 420)"/>
+    <ellipse cx="400" cy="420" rx="155" ry="100" class="lc" transform="rotate(70 400 420)"/>
+    <ellipse cx="400" cy="420" rx="155" ry="100" class="lc" transform="rotate(90 400 420)"/>
+    <ellipse cx="400" cy="420" rx="155" ry="100" class="lc" transform="rotate(110 400 420)"/>
+    <ellipse cx="400" cy="420" rx="155" ry="100" class="lc" transform="rotate(130 400 420)"/>
+    <ellipse cx="400" cy="420" rx="155" ry="100" class="lc" transform="rotate(150 400 420)"/>
+    <ellipse cx="400" cy="420" rx="155" ry="100" class="lc" transform="rotate(170 400 420)"/>
+
+    <ellipse cx="400" cy="420" rx="230" ry="155" class="lc" transform="rotate(5 400 420)"/>
+    <ellipse cx="400" cy="420" rx="230" ry="155" class="lc" transform="rotate(25 400 420)"/>
+    <ellipse cx="400" cy="420" rx="230" ry="155" class="lc" transform="rotate(45 400 420)"/>
+    <ellipse cx="400" cy="420" rx="230" ry="155" class="lc" transform="rotate(65 400 420)"/>
+    <ellipse cx="400" cy="420" rx="230" ry="155" class="lc" transform="rotate(85 400 420)"/>
+    <ellipse cx="400" cy="420" rx="230" ry="155" class="lc" transform="rotate(105 400 420)"/>
+    <ellipse cx="400" cy="420" rx="230" ry="155" class="lc" transform="rotate(125 400 420)"/>
+    <ellipse cx="400" cy="420" rx="230" ry="155" class="lc" transform="rotate(145 400 420)"/>
+    <ellipse cx="400" cy="420" rx="230" ry="155" class="lc" transform="rotate(165 400 420)"/>
+  </g>
+
+  <!-- Top-left dot-matrix waveform -->
+  <g opacity="0.70" transform="translate(32, 230)">
+    <rect x="0"   y="8"  width="3" height="4"  rx="1" fill="#2a3560"/>
+    <rect x="6"   y="6"  width="3" height="8"  rx="1" fill="#2a3560"/>
+    <rect x="12"  y="4"  width="3" height="12" rx="1" fill="#2a3560"/>
+    <rect x="18"  y="2"  width="3" height="16" rx="1" fill="#2a3560"/>
+    <rect x="24"  y="0"  width="3" height="20" rx="1" fill="#2a3560"/>
+    <rect x="30"  y="3"  width="3" height="14" rx="1" fill="#2a3560"/>
+    <rect x="36"  y="1"  width="3" height="18" rx="1" fill="#2a3560"/>
+    <rect x="42"  y="4"  width="3" height="24" rx="1" fill="#2a3560"/>
+    <rect x="48"  y="0"  width="3" height="32" rx="1" fill="#2a3560"/>
+    <rect x="54"  y="2"  width="3" height="28" rx="1" fill="#2a3560"/>
+    <rect x="60"  y="5"  width="3" height="22" rx="1" fill="#2a3560"/>
+    <rect x="66"  y="1"  width="3" height="30" rx="1" fill="#2a3560"/>
+    <rect x="72"  y="0"  width="3" height="36" rx="1" fill="#2a3560"/>
+    <rect x="78"  y="3"  width="3" height="30" rx="1" fill="#2a3560"/>
+    <rect x="84"  y="1"  width="3" height="38" rx="1" fill="#2a3560"/>
+    <rect x="90"  y="4"  width="3" height="32" rx="1" fill="#2a3560"/>
+    <rect x="96"  y="2"  width="3" height="28" rx="1" fill="#2a3560"/>
+    <rect x="102" y="6"  width="3" height="20" rx="1" fill="#2a3560"/>
+    <rect x="108" y="4"  width="3" height="24" rx="1" fill="#2a3560"/>
+    <rect x="114" y="8"  width="3" height="16" rx="1" fill="#2a3560"/>
+    <rect x="120" y="10" width="3" height="12" rx="1" fill="#2a3560"/>
+    <rect x="126" y="8"  width="3" height="8"  rx="1" fill="#2a3560"/>
+    <rect x="132" y="10" width="3" height="6"  rx="1" fill="#2a3560"/>
+    <rect x="138" y="6"  width="3" height="10" rx="1" fill="#2a3560"/>
+    <rect x="144" y="8"  width="3" height="8"  rx="1" fill="#2a3560"/>
+    <rect x="150" y="10" width="3" height="6"  rx="1" fill="#2a3560"/>
+    <rect x="156" y="8"  width="3" height="4"  rx="1" fill="#2a3560"/>
+    <rect x="162" y="10" width="3" height="6"  rx="1" fill="#2a3560"/>
+    <rect x="168" y="8"  width="3" height="8"  rx="1" fill="#2a3560"/>
+    <rect x="174" y="10" width="3" height="4"  rx="1" fill="#2a3560"/>
+  </g>
+
+  <!-- Bottom-right dot-matrix waveform -->
+  <g opacity="0.70" transform="translate(380, 620)">
+    <rect x="0"   y="10" width="3" height="4"  rx="1" fill="#2a3560"/>
+    <rect x="6"   y="8"  width="3" height="8"  rx="1" fill="#2a3560"/>
+    <rect x="12"  y="6"  width="3" height="12" rx="1" fill="#2a3560"/>
+    <rect x="18"  y="4"  width="3" height="16" rx="1" fill="#2a3560"/>
+    <rect x="24"  y="2"  width="3" height="20" rx="1" fill="#2a3560"/>
+    <rect x="30"  y="5"  width="3" height="14" rx="1" fill="#2a3560"/>
+    <rect x="36"  y="3"  width="3" height="18" rx="1" fill="#2a3560"/>
+    <rect x="42"  y="6"  width="3" height="24" rx="1" fill="#2a3560"/>
+    <rect x="48"  y="2"  width="3" height="32" rx="1" fill="#2a3560"/>
+    <rect x="54"  y="4"  width="3" height="28" rx="1" fill="#2a3560"/>
+    <rect x="60"  y="0"  width="3" height="36" rx="1" fill="#2a3560"/>
+    <rect x="66"  y="3"  width="3" height="30" rx="1" fill="#2a3560"/>
+    <rect x="72"  y="1"  width="3" height="38" rx="1" fill="#2a3560"/>
+    <rect x="78"  y="4"  width="3" height="32" rx="1" fill="#2a3560"/>
+    <rect x="84"  y="2"  width="3" height="28" rx="1" fill="#2a3560"/>
+    <rect x="90"  y="6"  width="3" height="22" rx="1" fill="#2a3560"/>
+    <rect x="96"  y="4"  width="3" height="18" rx="1" fill="#2a3560"/>
+    <rect x="102" y="8"  width="3" height="14" rx="1" fill="#2a3560"/>
+    <rect x="108" y="6"  width="3" height="10" rx="1" fill="#2a3560"/>
+    <rect x="114" y="8"  width="3" height="8"  rx="1" fill="#2a3560"/>
+    <rect x="120" y="10" width="3" height="6"  rx="1" fill="#2a3560"/>
+    <rect x="126" y="8"  width="3" height="4"  rx="1" fill="#2a3560"/>
+    <rect x="132" y="10" width="3" height="6"  rx="1" fill="#2a3560"/>
+    <rect x="138" y="8"  width="3" height="8"  rx="1" fill="#2a3560"/>
+    <rect x="144" y="10" width="3" height="4"  rx="1" fill="#2a3560"/>
+  </g>
+</svg>
+
+<!-- ═══════ NAV ═══════ -->
+<nav class="nav-wrap sticky top-0 z-40">
+    <div class="max-w-md mx-auto px-4 py-3 flex justify-between items-center">
+        <div class="flex items-center gap-2.5">
+            <div class="w-7 h-7 rounded-lg flex items-center justify-center border border-[var(--border)]" style="background:var(--navy);">
+                <i class="fa-solid fa-stamp text-[#d8d1c7] text-xs"></i>
+            </div>
+            <span class="font-bold text-base tracking-wide" style="color:var(--ink);">工作室打卡</span>
+        </div>
+        <div class="flex items-center gap-1 p-1 rounded-xl border border-[var(--border)] text-xs font-semibold" style="background:rgba(216,209,199,0.5);">
+            <button id="tab-card-btn" onclick="switchTab('card')"
+                class="tab-active px-3 py-1.5 text-xs font-semibold transition-all">
+                <i class="fa-solid fa-id-card mr-1"></i>我的點數
+            </button>
+            <button id="tab-admin-btn" onclick="openAdminModal()"
+                class="tab-inactive px-3 py-1.5 text-xs font-semibold transition-all">
+                <i class="fa-solid fa-lock mr-1"></i>店家後台
+            </button>
+        </div>
+    </div>
+</nav>
+
+<!-- ═══════ MAIN CARD VIEW ═══════ -->
+<main class="max-w-md mx-auto px-4 mt-5 space-y-4">
+
+    <!-- Header Banner -->
+    <div class="card p-5 space-y-3">
+        <!-- Dot wave decoration inside banner -->
+        <div class="dot-wave mb-1" id="banner-wave"></div>
+
+        <div>
+            <span class="inline-block text-[10px] font-bold tracking-widest uppercase border border-[var(--border)] px-2.5 py-0.5 rounded-full mb-2" style="color:var(--muted);">
+                7 大工作室聯合打卡
+            </span>
+            <h1 class="text-2xl font-black leading-tight" style="color:var(--ink); font-family:'DM Serif Display', serif; letter-spacing:-0.02em;">
+                工作室打卡集點卡
+            </h1>
+            <p class="text-xs mt-1.5 leading-relaxed" style="color:var(--muted);">
+                走訪 7 家工作室，掃描現場 QR Code 集章，集滿即可兌換限定好禮。
+            </p>
+        </div>
+
+        <!-- Progress bar -->
+        <div class="space-y-1.5 pt-1">
+            <div class="flex justify-between items-center">
+                <span class="text-[11px] font-medium" style="color:var(--muted);">打卡進度</span>
+                <span class="text-[11px] font-bold font-mono" style="color:var(--navy);">
+                    <span id="collected-count">0</span> / 7
+                </span>
+            </div>
+            <div class="progress-track">
+                <div class="progress-fill" id="progress-fill" style="width:0%"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Stamp Grid -->
+    <div class="card p-4 space-y-4">
+        <div class="flex items-center gap-2 pb-3 border-b border-[var(--border)]">
+            <i class="fa-solid fa-map-pin text-xs" style="color:var(--navy-lt);"></i>
+            <span class="text-xs font-bold tracking-wide uppercase" style="color:var(--muted);">打卡紀錄</span>
+        </div>
+        <div id="stamp-grid" class="grid grid-cols-2 gap-3">
+            <!-- JS rendered -->
+        </div>
+
+        <!-- Scan button -->
+        <button onclick="startCameraScan()" class="btn-primary w-full py-3.5 px-5 flex items-center justify-center gap-2.5 text-sm mt-1">
+            <i class="fa-solid fa-camera"></i> 開啟相機掃描 QR Code 打卡
+        </button>
+
+        <!-- Tips -->
+        <div class="rounded-xl border border-[var(--border)] p-3 text-[11px] space-y-1" style="background:rgba(42,53,96,0.05);">
+            <div class="font-bold flex items-center gap-1.5" style="color:var(--navy);">
+                <i class="fa-solid fa-circle-info text-xs" style="color:var(--navy-lt);"></i> 掃描提醒
+            </div>
+            <ul class="list-disc list-inside space-y-0.5" style="color:var(--muted);">
+                <li>需使用 <strong style="color:var(--navy);">HTTPS</strong> 或 <strong style="color:var(--navy);">localhost</strong> 環境才能存取相機。</li>
+                <li>iOS 請用 Safari／Chrome；LINE 內建瀏覽器請點右上角選單轉「以預設瀏覽器開啟」。</li>
+            </ul>
+        </div>
+
+        <!-- Manual input toggle -->
+        <div class="text-center">
+            <button onclick="toggleManualInput()" class="text-[11px] underline underline-offset-4" style="color:var(--muted);">
+                改用輸入文字碼打卡
+            </button>
+        </div>
+
+        <div id="manual-input-box" class="hidden rounded-xl border border-[var(--border)] p-3.5 space-y-2" style="background:rgba(216,209,199,0.4);">
+            <label class="text-[11px] font-medium block" style="color:var(--muted);">請輸入打卡代碼：</label>
+            <div class="flex gap-2">
+                <input type="text" id="manual-code-input" placeholder="例如：FISH-STUDIO"
+                    class="w-full uppercase font-mono tracking-wider text-sm">
+                <button onclick="submitManualCode()" class="btn-primary px-4 py-2 text-xs whitespace-nowrap">確認</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reward Banner -->
+    <div id="reward-card" class="card p-4 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl border border-[var(--border)] flex items-center justify-center text-lg" style="background:rgba(42,53,96,0.08); color:var(--navy);">
+                <i class="fa-solid fa-gift"></i>
+            </div>
+            <div>
+                <h4 class="text-sm font-bold" style="color:var(--ink);">全打卡完滿獎勵</h4>
+                <p id="reward-status-text" class="text-[11px] mt-0.5" style="color:var(--muted);">尚未完成所有打卡</p>
+            </div>
+        </div>
+        <button id="claim-btn" disabled
+            class="reward-locked btn-primary text-xs px-4 py-2">
+            領取獎勵
+        </button>
+    </div>
+
+</main>
+
+<!-- ═══════ CAMERA SCANNER MODAL ═══════ -->
+<div id="scanner-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4"
+    style="background:rgba(30,40,71,0.55); backdrop-filter:blur(10px);">
+    <div class="card p-5 max-w-sm w-full space-y-4 shadow-2xl">
+        <div class="flex justify-between items-center border-b border-[var(--border)] pb-3">
+            <h3 class="font-bold text-sm flex items-center gap-2" style="color:var(--ink);">
+                <i class="fa-solid fa-camera" style="color:var(--navy-lt);"></i> 對準 QR Code 掃描
+            </h3>
+            <button onclick="stopCameraScan()"
+                class="w-8 h-8 rounded-full border border-[var(--border)] flex items-center justify-center transition-colors hover:bg-[var(--navy-dim)]"
+                style="color:var(--muted);">
+                <i class="fa-solid fa-xmark text-xs"></i>
+            </button>
+        </div>
+        <div class="relative overflow-hidden rounded-2xl border border-[var(--border)] min-h-[260px] flex items-center justify-center bg-[#1e2847]">
+            <div id="qr-reader" class="w-full"></div>
+            <p id="loading-spinner" class="absolute text-xs flex items-center gap-2 text-slate-400">
+                <i class="fa-solid fa-circle-notch fa-spin text-lg" style="color:var(--navy-lt);"></i> 啟動後置相機中…
+            </p>
+        </div>
+        <p id="scan-error-msg" class="text-xs text-center hidden leading-relaxed font-medium rounded-xl p-2.5"
+            style="color:#a33; background:rgba(160,50,50,0.1); border:1px solid rgba(160,50,50,0.2);"></p>
+        <button onclick="stopCameraScan()" class="btn-ghost w-full py-2.5 text-sm font-medium">取消關閉</button>
+    </div>
+</div>
+
+<!-- ═══════ ADMIN LOGIN MODAL ═══════ -->
+<div id="admin-login-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4"
+    style="background:rgba(30,40,71,0.55); backdrop-filter:blur(10px);">
+    <div class="card p-6 max-w-xs w-full space-y-4 text-center shadow-2xl">
+        <div class="w-11 h-11 rounded-xl border border-[var(--border)] flex items-center justify-center mx-auto text-lg" style="background:rgba(42,53,96,0.08); color:var(--navy);">
+            <i class="fa-solid fa-lock"></i>
+        </div>
+        <div>
+            <h3 class="font-bold text-base" style="color:var(--ink);">店家後台驗證</h3>
+            <p class="text-xs mt-1" style="color:var(--muted);">請輸入店家專屬管理密碼</p>
+        </div>
+        <input type="password" id="admin-password-input" placeholder="請輸入密碼"
+            class="w-full text-center text-sm">
+        <p id="admin-login-err" class="text-xs hidden" style="color:#a33;">密碼錯誤，請重新輸入</p>
+        <div class="flex gap-2">
+            <button onclick="closeAdminModal()" class="btn-ghost w-1/2 py-2 text-xs font-bold">取消</button>
+            <button onclick="verifyAdminPassword()" class="btn-primary w-1/2 py-2 text-xs">驗證登入</button>
+        </div>
+    </div>
+</div>
+
+<!-- ═══════ ADMIN PANEL ═══════ -->
+<div id="admin-panel" class="hidden max-w-xl mx-auto px-4 mt-5 space-y-4">
+
+    <!-- Analytics Dashboard -->
+    <div class="card p-5 space-y-4">
+        <div class="flex justify-between items-center border-b border-[var(--border)] pb-3">
+            <div>
+                <h2 class="font-bold text-base flex items-center gap-2" style="color:var(--ink);">
+                    <i class="fa-solid fa-chart-line text-sm" style="color:var(--navy-lt);"></i> 每日統計與流量
+                </h2>
+                <p class="text-[11px] mt-0.5" style="color:var(--muted);">時區：Asia/Taipei (UTC+8)</p>
+            </div>
+            <button onclick="exitAdmin()" class="btn-ghost px-3 py-1.5 text-xs">離開後台</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+            <div class="rounded-xl p-3.5 border border-[var(--border)]" style="background:rgba(42,53,96,0.07);">
+                <span class="text-[11px] font-medium block" style="color:var(--muted);">最高集滿日（本週）</span>
+                <span id="highlight-best-complete-date" class="text-sm font-bold block mt-0.5" style="color:var(--ink);">--</span>
+                <span id="highlight-best-complete-count" class="text-xs font-mono font-bold block mt-1" style="color:var(--navy);">0 次集滿</span>
+            </div>
+            <div class="rounded-xl p-3.5 border border-[var(--border)]" style="background:rgba(42,53,96,0.07);">
+                <span class="text-[11px] font-medium block" style="color:var(--muted);">最高流量日（本週）</span>
+                <span id="highlight-best-visit-date" class="text-sm font-bold block mt-0.5" style="color:var(--ink);">--</span>
+                <span id="highlight-best-visit-count" class="text-xs font-mono font-bold block mt-1" style="color:var(--navy-lt);">0 次訪問</span>
+            </div>
+        </div>
+
+        <div class="rounded-xl p-4 border border-[var(--border)] space-y-3" style="background:rgba(42,53,96,0.05);">
+            <div class="flex justify-between items-center">
+                <span class="text-xs font-bold" style="color:var(--navy);">
+                    <i class="fa-solid fa-chart-area mr-1" style="color:var(--navy-lt);"></i>7日趨勢
+                </span>
+                <span class="text-[10px] font-mono" style="color:var(--muted);">Asia/Taipei</span>
+            </div>
+            <div class="h-44 w-full"><canvas id="analyticsChart"></canvas></div>
+        </div>
+
+        <div class="space-y-2">
+            <h4 class="text-xs font-bold flex items-center gap-1.5" style="color:var(--muted);">
+                <i class="fa-solid fa-table-list text-xs" style="color:var(--navy-lt);"></i> 日結算（最近 7 天）
+            </h4>
+            <div class="overflow-x-auto rounded-xl border border-[var(--border)]">
+                <table class="w-full text-left admin-table">
+                    <thead style="background:rgba(42,53,96,0.07);">
+                        <tr>
+                            <th class="p-2.5">日期</th>
+                            <th class="p-2.5 text-center">集滿次數</th>
+                            <th class="p-2.5 text-center">訪問次數</th>
+                        </tr>
+                    </thead>
+                    <tbody id="settlement-table-body">
+                        <tr><td colspan="3" class="p-3 text-center" style="color:var(--muted);">資料加載中…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Studio QR Code List -->
+    <div class="card p-5 space-y-4">
+        <div class="border-b border-[var(--border)] pb-3">
+            <h2 class="font-bold text-base flex items-center gap-2" style="color:var(--ink);">
+                <i class="fa-solid fa-qrcode text-sm" style="color:var(--navy-lt);"></i> 店家專屬 QR Code
+            </h2>
+            <p class="text-[11px] mt-0.5" style="color:var(--muted);">可供現場展示或讓參與者掃描打卡</p>
+        </div>
+        <div id="admin-qr-list" class="space-y-3"></div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, getDoc, setDoc, updateDoc, increment, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'studio-stamp-app';
+    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+        apiKey: "demo-api-key", authDomain: "demo-project.firebaseapp.com",
+        projectId: "demo-project", storageBucket: "demo-project.appspot.com",
+        messagingSenderId: "123456789", appId: "1:123456789:web:abcdef"
+    };
+
+    const app  = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db   = getFirestore(app);
+
+    let currentUser = null;
+    let analyticsChartInstance = null;
+
+    // ── 7 大工作室 ──
+    const STUDIOS = [
+        { id: 'fish',    name: '自漁自樂',    code: 'FISH-STUDIO',  logo: 'LOGO/自漁自樂.png'       },
+        { id: 'para',    name: '平行工作室',  code: 'PARA-STUDIO',  logo: 'LOGO/平行工作室.jpg'     },
+        { id: 'iso7',    name: 'ISO7',        code: 'ISO7-STUDIO',  logo: 'LOGO/ISO7.png'           },
+        { id: 'peach',   name: '玖桃',        code: 'PEACH-STUDIO', logo: 'LOGO/玖桃.png'           },
+        { id: 'ladybug', name: 'Ladybug',     code: 'LADY-STUDIO',  logo: 'LOGO/Ladybug.jpg'        },
+        { id: 'moshi',   name: 'Moshi Moshi', code: 'MOSHI-STUDIO', logo: 'LOGO/Moshi Moshi.PNG'   },
+        { id: 'bizou',   name: '畢籌會',      code: 'BIZOU-STUDIO', logo: 'LOGO/畢籌會.jpg'         }
+    ];
+
+    let userProgress = new Set();
+    let html5QrCode  = null;
+
+    // ── Utils ──
+    function getTaipeiDateString(dateObj = new Date()) {
+        return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(dateObj);
+    }
+    function getTaipeiISOString() {
+        return new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' })).toISOString();
+    }
+
+    // ── Firebase init ──
+    async function initAuthAndTraffic() {
+        try {
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                currentUser = (await signInWithCustomToken(auth, __initial_auth_token)).user;
+            } else {
+                currentUser = (await signInAnonymously(auth)).user;
+            }
+            const dateStr  = getTaipeiDateString();
+            const dailyRef = doc(db, 'artifacts', appId, 'public', 'data', 'daily_analytics', dateStr);
+            const snap     = await getDoc(dailyRef);
+            if (!snap.exists()) {
+                await setDoc(dailyRef, { date: dateStr, timeZone: 'Asia/Taipei', completions: 0, visits: 1 });
+            } else {
+                await updateDoc(dailyRef, { visits: increment(1) });
+            }
+        } catch (err) {
+            console.warn("Firebase offline/fallback:", err);
+        }
+    }
+
+    async function recordCompletionToFirebase() {
+        if (!currentUser) return;
+        const dateStr = getTaipeiDateString();
+        try {
+            const recordRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'completions'));
+            await setDoc(recordRef, {
+                user_id: currentUser.uid,
+                card_id: `card_${currentUser.uid.slice(0,8)}`,
+                completed_at: getTaipeiISOString(),
+                timeZone: 'Asia/Taipei', date: dateStr
+            });
+            const dailyRef = doc(db, 'artifacts', appId, 'public', 'data', 'daily_analytics', dateStr);
+            const snap = await getDoc(dailyRef);
+            if (!snap.exists()) {
+                await setDoc(dailyRef, { date: dateStr, timeZone: 'Asia/Taipei', completions: 1, visits: 1 });
+            } else {
+                await updateDoc(dailyRef, { completions: increment(1) });
+            }
+        } catch (err) {
+            console.error("recordCompletion error:", err);
+        }
+    }
+
+    // ── Admin analytics ──
+    async function loadAdminAnalyticsDashboard() {
+        const today = new Date();
+        const last7Days = [];
+        for (let i = 6; i >= 0; i--) {
+            const d = new Date(today);
+            d.setDate(d.getDate() - i);
+            last7Days.push(getTaipeiDateString(d));
+        }
+        const dailyDataMap = {};
+        last7Days.forEach(d => { dailyDataMap[d] = { completions: 0, visits: 0 }; });
+
+        try {
+            const snap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'daily_analytics'));
+            snap.forEach(ds => {
+                const data = ds.data();
+                if (dailyDataMap[data.date]) dailyDataMap[data.date] = { completions: data.completions||0, visits: data.visits||0 };
+            });
+        } catch (err) { console.warn("Analytics fallback:", err); }
+
+        let maxComp = -1, bestCompDate = '--', maxVisit = -1, bestVisitDate = '--';
+        const compArr = [], visitArr = [];
+        const tableBody = document.getElementById('settlement-table-body');
+        tableBody.innerHTML = '';
+
+        last7Days.forEach(dateStr => {
+            const item = dailyDataMap[dateStr];
+            compArr.push(item.completions);
+            visitArr.push(item.visits);
+            if (item.completions > maxComp) { maxComp = item.completions; bestCompDate = dateStr; }
+            if (item.visits > maxVisit)     { maxVisit = item.visits;     bestVisitDate = dateStr; }
+            const row = document.createElement('tr');
+            row.innerHTML = `
+                <td class="p-2.5 font-mono font-medium">${dateStr}</td>
+                <td class="p-2.5 text-center font-mono font-bold" style="color:var(--navy);">${item.completions}</td>
+                <td class="p-2.5 text-center font-mono font-bold" style="color:var(--navy-lt);">${item.visits}</td>`;
+            tableBody.appendChild(row);
+        });
+
+        document.getElementById('highlight-best-complete-date').innerText  = bestCompDate;
+        document.getElementById('highlight-best-complete-count').innerText = `${Math.max(0,maxComp)} 次集滿`;
+        document.getElementById('highlight-best-visit-date').innerText     = bestVisitDate;
+        document.getElementById('highlight-best-visit-count').innerText    = `${Math.max(0,maxVisit)} 次訪問`;
+
+        const ctx = document.getElementById('analyticsChart').getContext('2d');
+        if (analyticsChartInstance) analyticsChartInstance.destroy();
+        analyticsChartInstance = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: last7Days.map(d => d.slice(5)),
+                datasets: [
+                    { label:'集滿', data: compArr,  borderColor:'#2a3560', backgroundColor:'rgba(42,53,96,0.12)', fill:true, tension:0.35, borderWidth:1.5 },
+                    { label:'訪客', data: visitArr, borderColor:'#5a6fa0', backgroundColor:'rgba(90,111,160,0.08)', fill:true, tension:0.35, borderWidth:1.5 }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { labels: { color:'#2a3560', font:{ size:10 } } } },
+                scales: {
+                    x: { ticks:{ color:'#8a8f9c', font:{size:10} }, grid:{ color:'rgba(42,53,96,0.08)' } },
+                    y: { ticks:{ color:'#8a8f9c', precision:0, font:{size:10} }, grid:{ color:'rgba(42,53,96,0.08)' }, beginAtZero:true }
+                }
+            }
+        });
+    }
+
+    // ── Stamp grid ──
+    function renderStampGrid() {
+        const grid = document.getElementById('stamp-grid');
+        grid.innerHTML = '';
+        STUDIOS.forEach(studio => {
+            const stamped = userProgress.has(studio.id);
+            const cell = document.createElement('div');
+            cell.className = `stamp-cell ${stamped ? 'stamped' : ''} relative p-4 flex flex-col items-center justify-center text-center gap-2 overflow-hidden`;
+            cell.innerHTML = `
+                <div class="w-14 h-14 rounded-xl overflow-hidden border border-[var(--border)] flex-shrink-0 transition-all"
+                    style="background:#fff; ${stamped ? 'opacity:1;' : 'opacity:0.55; filter:grayscale(40%);'}">
+                    <img src="${studio.logo}" alt="${studio.name}" class="w-full h-full object-contain p-1">
+                </div>
+                <span class="text-[11px] font-bold leading-tight" style="color:${stamped ? 'var(--ink)' : 'var(--muted)'};">${studio.name}</span>
+                ${stamped ? `
+                <div class="absolute inset-0 flex items-center justify-center stamp-animation" style="background:rgba(216,209,199,0.35);">
+                    <div class="border-2 rounded-full px-3 py-1 font-black text-[10px] uppercase tracking-widest flex items-center gap-1 shadow-sm"
+                        style="border-color:var(--navy); color:var(--navy); background:rgba(216,209,199,0.9);">
+                        <i class="fa-solid fa-check text-[9px]"></i> 已打卡
+                    </div>
+                </div>` : ''}
+            `;
+            grid.appendChild(cell);
+        });
+
+        const count = userProgress.size;
+        document.getElementById('collected-count').innerText = count;
+        document.getElementById('progress-fill').style.width = `${(count / STUDIOS.length) * 100}%`;
+
+        const rewardText = document.getElementById('reward-status-text');
+        const claimBtn   = document.getElementById('claim-btn');
+        if (count === STUDIOS.length) {
+            rewardText.innerText = '恭喜完成全工作室打卡！已解鎖好禮';
+            rewardText.style.color = 'var(--navy)';
+            rewardText.style.fontWeight = '700';
+            claimBtn.disabled = false;
+            claimBtn.classList.remove('reward-locked');
+            claimBtn.classList.add('reward-unlocked');
+            claimBtn.onclick = () => alert('🎉 恭喜！請向現場工作人員出示此畫面領取限定紀念品！');
+            recordCompletionToFirebase();
+        } else {
+            rewardText.innerText = `還差 ${STUDIOS.length - count} 個工作室即可領取`;
+            rewardText.style.color = 'var(--muted)';
+            rewardText.style.fontWeight = '';
+            claimBtn.disabled = true;
+            claimBtn.classList.add('reward-locked');
+            claimBtn.classList.remove('reward-unlocked');
+        }
+    }
+
+    // ── Banner dot wave ──
+    function renderBannerWave() {
+        const heights = [4,6,8,10,14,18,22,16,12,20,24,18,14,10,8,6,4,8,12,6,4];
+        const wrap = document.getElementById('banner-wave');
+        wrap.innerHTML = '';
+        heights.forEach(h => {
+            const s = document.createElement('span');
+            s.style.height = h + 'px';
+            wrap.appendChild(s);
+        });
+    }
+
+    // ── Admin QR list ──
+    function renderAdminQRList() {
+        const container = document.getElementById('admin-qr-list');
+        container.innerHTML = '';
+        STUDIOS.forEach(studio => {
+            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(studio.code)}&color=2a3560&bgcolor=d8d1c7`;
+            const card = document.createElement('div');
+            card.className = 'rounded-xl border border-[var(--border)] p-4 flex items-center justify-between gap-4';
+            card.style.background = 'rgba(216,209,199,0.4)';
+            card.innerHTML = `
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl overflow-hidden border border-[var(--border)] flex-shrink-0" style="background:#fff;">
+                        <img src="${studio.logo}" alt="${studio.name}" class="w-full h-full object-contain p-1">
+                    </div>
+                    <div class="space-y-0.5">
+                        <span class="text-[10px] font-bold tracking-widest uppercase" style="color:var(--muted);">Studio</span>
+                        <h4 class="text-sm font-bold" style="color:var(--ink);">${studio.name}</h4>
+                        <p class="text-[11px] font-mono px-2 py-0.5 rounded-lg inline-block border border-[var(--border)]"
+                            style="background:rgba(42,53,96,0.07); color:var(--navy);">${studio.code}</p>
+                    </div>
+                </div>
+                <div class="rounded-xl p-1.5 flex-shrink-0 border border-[var(--border)]" style="background:#d8d1c7;">
+                    <img src="${qrUrl}" alt="${studio.name} QR Code" class="w-20 h-20 rounded-lg">
+                </div>`;
+            container.appendChild(card);
+        });
+    }
+
+    // ── Camera scan ──
+    window.startCameraScan = async function() {
+        const modal = document.getElementById('scanner-modal');
+        const errorMsg = document.getElementById('scan-error-msg');
+        const spinner  = document.getElementById('loading-spinner');
+        errorMsg.classList.add('hidden');
+        spinner.classList.remove('hidden');
+        modal.classList.remove('hidden');
+        if (!html5QrCode) html5QrCode = new Html5Qrcode("qr-reader");
+        const cfg = { fps: 10, qrbox: { width: 220, height: 220 } };
+        try {
+            await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+            await html5QrCode.start({ facingMode: "environment" }, cfg, onScanSuccess, () => {});
+            spinner.classList.add('hidden');
+        } catch {
+            spinner.classList.add('hidden');
+            try {
+                await html5QrCode.start({ facingMode: "user" }, cfg, onScanSuccess, () => {});
+            } catch {
+                showScanError("無法啟動相機！請確認：\n1. 網頁使用 HTTPS\n2. 已允許相機權限\n3. LINE/FB 內建瀏覽器請改用 Safari/Chrome");
+            }
+        }
+    };
+
+    function onScanSuccess(decodedText) {
+        stopCameraScan();
+        processCheckInCode(decodedText.trim());
+    }
+
+    window.stopCameraScan = function() {
+        const modal = document.getElementById('scanner-modal');
+        if (html5QrCode && html5QrCode.isScanning) {
+            html5QrCode.stop().then(() => modal.classList.add('hidden')).catch(() => modal.classList.add('hidden'));
+        } else {
+            modal.classList.add('hidden');
+        }
+    };
+
+    function showScanError(msg) {
+        const el = document.getElementById('scan-error-msg');
+        el.innerText = msg;
+        el.classList.remove('hidden');
+    }
+
+    function processCheckInCode(code) {
+        const matched = STUDIOS.find(s => s.code.toUpperCase() === code.toUpperCase());
+        if (!matched)              { alert(`❌ 無效的打卡碼（${code}），請確認是否為 7 大工作室專屬碼！`); return; }
+        if (userProgress.has(matched.id)) { alert(`⚠️ 您已完成「${matched.name}」的打卡，不可重複！`); return; }
+        userProgress.add(matched.id);
+        renderStampGrid();
+        alert(`✅ 成功完成「${matched.name}」打卡！`);
+    }
+
+    window.toggleManualInput = function() { document.getElementById('manual-input-box').classList.toggle('hidden'); };
+    window.submitManualCode = function() {
+        const input = document.getElementById('manual-code-input');
+        const code  = input.value.trim();
+        if (!code) return;
+        processCheckInCode(code);
+        input.value = '';
+    };
+
+    // ── Admin ──
+    window.openAdminModal = function() {
+        document.getElementById('admin-password-input').value = '';
+        document.getElementById('admin-login-err').classList.add('hidden');
+        document.getElementById('admin-login-modal').classList.remove('hidden');
+    };
+    window.closeAdminModal = function() { document.getElementById('admin-login-modal').classList.add('hidden'); };
+    window.verifyAdminPassword = function() {
+        const pwd = document.getElementById('admin-password-input').value.trim();
+        if (pwd === 'tku41') {
+            closeAdminModal();
+            switchTab('admin');
+            loadAdminAnalyticsDashboard();
+        } else {
+            document.getElementById('admin-login-err').classList.remove('hidden');
+        }
+    };
+    window.switchTab = function(tab) {
+        const main       = document.querySelector('main');
+        const adminPanel = document.getElementById('admin-panel');
+        const cardBtn    = document.getElementById('tab-card-btn');
+        const adminBtn   = document.getElementById('tab-admin-btn');
+        if (tab === 'card') {
+            main.classList.remove('hidden');
+            adminPanel.classList.add('hidden');
+            cardBtn.className  = 'tab-active px-3 py-1.5 text-xs font-semibold transition-all';
+            adminBtn.className = 'tab-inactive px-3 py-1.5 text-xs font-semibold transition-all';
+        } else {
+            main.classList.add('hidden');
+            adminPanel.classList.remove('hidden');
+            adminBtn.className = 'tab-active px-3 py-1.5 text-xs font-semibold transition-all';
+            cardBtn.className  = 'tab-inactive px-3 py-1.5 text-xs font-semibold transition-all';
+        }
+    };
+    window.exitAdmin = function() { switchTab('card'); };
+
+    // ── Bootstrap ──
+    document.addEventListener('DOMContentLoaded', () => {
+        renderBannerWave();
+        renderStampGrid();
+        renderAdminQRList();
+        initAuthAndTraffic();
+    });
+</script>
+</body>
+</html>
