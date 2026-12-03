@@ -552,7 +552,30 @@
         { id: 'bizou',   name: '畢籌會',      code: 'BIZOU-STUDIO', logo: 'LOGO/畢籌會.jpg'         }
     ];
 
-    let userProgress = new Set();
+    // ── localStorage 持久化 ──
+    const STORAGE_KEY = 'studio-stamp-progress';
+
+    function loadProgress() {
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (raw) {
+                const arr = JSON.parse(raw);
+                if (Array.isArray(arr)) return new Set(arr);
+            }
+        } catch (e) {}
+        return new Set();
+    }
+
+    function saveProgress() {
+        // 集滿後不再需要保留，清除 localStorage
+        if (userProgress.size >= STUDIOS.length) {
+            localStorage.removeItem(STORAGE_KEY);
+        } else {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify([...userProgress]));
+        }
+    }
+
+    let userProgress = loadProgress();
     let html5QrCode  = null;
 
     // ── Utils ──
@@ -712,7 +735,6 @@
             claimBtn.classList.remove('reward-locked');
             claimBtn.classList.add('reward-unlocked');
             claimBtn.onclick = () => alert('🎉 恭喜！請向現場工作人員出示此畫面領取限定紀念品！');
-            recordCompletionToFirebase();
         } else {
             rewardText.innerText = `還差 ${STUDIOS.length - count} 個工作室即可領取`;
             rewardText.style.color = 'var(--muted)';
@@ -812,8 +834,13 @@
         if (!matched)              { alert(`❌ 無效的打卡碼（${code}），請確認是否為 7 大工作室專屬碼！`); return; }
         if (userProgress.has(matched.id)) { alert(`⚠️ 您已完成「${matched.name}」的打卡，不可重複！`); return; }
         userProgress.add(matched.id);
+        saveProgress();
         renderStampGrid();
         alert(`✅ 成功完成「${matched.name}」打卡！`);
+        // 恰好在這一次打卡讓總數達到上限，才向 Firebase 寫入集滿紀錄
+        if (userProgress.size === STUDIOS.length) {
+            recordCompletionToFirebase();
+        }
     }
 
     window.toggleManualInput = function() { document.getElementById('manual-input-box').classList.toggle('hidden'); };
