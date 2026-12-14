@@ -9,6 +9,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700;900&family=DM+Serif+Display&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.full.min.js"></script>
     <style>
         :root {
             --bg:       #d8d1c7;
@@ -47,10 +48,21 @@
         }
 
         /* ── Everything sits above bg ── */
-        nav, main, #admin-panel,
-        #scanner-modal, #admin-login-modal {
+        main, #admin-panel {
             position: relative;
             z-index: 1;
+        }
+
+        /* ── Floating Modals (fixed above nav & page content) ── */
+        #scanner-modal, #admin-login-modal {
+            position: fixed;
+            inset: 0;
+            z-index: 50;
+        }
+        #message-modal {
+            position: fixed;
+            inset: 0;
+            z-index: 60;
         }
 
         /* ── Nav ── */
@@ -174,6 +186,24 @@
         ::-webkit-scrollbar { width: 4px; }
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb { background: var(--navy-dim); border-radius: 4px; }
+
+        /* ── Live indicator & flash ── */
+        @keyframes pulseLive {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50%      { opacity: 0.45; transform: scale(1.3); }
+        }
+        .live-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 999px;
+            display: inline-block;
+            animation: pulseLive 1.5s ease-in-out infinite;
+        }
+        @keyframes flashCard {
+            0%   { box-shadow: 0 0 0 0 rgba(27,107,67,0.45); background: rgba(27,107,67,0.16); }
+            100% { box-shadow: 0 0 0 10px rgba(27,107,67,0); background: rgba(42,53,96,0.10); }
+        }
+        .flash-highlight { animation: flashCard 1.4s ease-out; }
     </style>
 </head>
 
@@ -378,7 +408,7 @@
         <div id="manual-input-box" class="hidden rounded-xl border border-[var(--border)] p-3.5 space-y-2" style="background:rgba(216,209,199,0.4);">
             <label class="text-[11px] font-medium block" style="color:var(--muted);">請輸入打卡代碼：</label>
             <div class="flex gap-2">
-                <input type="text" id="manual-code-input" placeholder="例如：FISH-STUDIO"
+                <input type="text" id="manual-code-input" placeholder="例如：TKU41-STUDIO"
                     class="w-full uppercase font-mono tracking-wider text-sm">
                 <button onclick="submitManualCode()" class="btn-primary px-4 py-2 text-xs whitespace-nowrap">確認</button>
             </div>
@@ -406,8 +436,9 @@
 
 <!-- ═══════ CAMERA SCANNER MODAL ═══════ -->
 <div id="scanner-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4"
+    onclick="if (event.target === this) stopCameraScan()"
     style="background:rgba(30,40,71,0.55); backdrop-filter:blur(10px);">
-    <div class="card p-5 max-w-sm w-full space-y-4 shadow-2xl">
+    <div class="card p-5 max-w-sm w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl">
         <div class="flex justify-between items-center border-b border-[var(--border)] pb-3">
             <h3 class="font-bold text-sm flex items-center gap-2" style="color:var(--ink);">
                 <i class="fa-solid fa-camera" style="color:var(--navy-lt);"></i> 對準 QR Code 掃描
@@ -451,62 +482,232 @@
     </div>
 </div>
 
+<!-- ═══════ CUSTOM TOAST / MESSAGE MODAL ═══════ -->
+<div id="message-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4"
+    style="background:rgba(30,40,71,0.55); backdrop-filter:blur(8px);">
+    <div class="card p-6 max-w-xs w-full space-y-4 text-center shadow-2xl">
+        <div id="msg-icon-box" class="w-11 h-11 rounded-xl border border-[var(--border)] flex items-center justify-center mx-auto text-lg"
+            style="background:rgba(42,53,96,0.08); color:var(--navy);">
+            <i id="msg-icon" class="fa-solid fa-circle-check"></i>
+        </div>
+        <div class="space-y-1">
+            <h3 id="msg-title" class="font-bold text-base" style="color:var(--ink);">提示訊息</h3>
+            <p id="msg-body" class="text-xs leading-relaxed" style="color:var(--navy);"></p>
+        </div>
+        <button id="msg-close-btn" onclick="closeMessageModal()" class="btn-primary w-full py-2.5 text-xs">確定</button>
+    </div>
+</div>
+
 <!-- ═══════ ADMIN PANEL ═══════ -->
 <div id="admin-panel" class="hidden max-w-xl mx-auto px-4 mt-5 space-y-4">
 
     <!-- Analytics Dashboard -->
     <div class="card p-5 space-y-4">
-        <div class="flex justify-between items-center border-b border-[var(--border)] pb-3">
+        <div class="flex flex-wrap justify-between items-start gap-3 border-b border-[var(--border)] pb-3">
             <div>
-                <h2 class="font-bold text-base flex items-center gap-2" style="color:var(--ink);">
-                    <i class="fa-solid fa-chart-line text-sm" style="color:var(--navy-lt);"></i> 每日統計與流量
-                </h2>
-                <p class="text-[11px] mt-0.5" style="color:var(--muted);">時區：Asia/Taipei (UTC+8)</p>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <h2 class="font-bold text-base flex items-center gap-2" style="color:var(--ink);">
+                        <i class="fa-solid fa-chart-line text-sm" style="color:var(--navy-lt);"></i> 每日統計與實時偵測
+                    </h2>
+                    <span id="live-status-badge" class="inline-flex items-center gap-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full border border-[var(--border)]" style="background:rgba(27,107,67,0.12); color:#1b6b43;">
+                        <span id="live-status-dot" class="live-dot" style="background:#1b6b43;"></span>
+                        <span id="live-status-text">連線中…</span>
+                    </span>
+                </div>
+                <p class="text-[11px] mt-1" style="color:var(--muted);">
+                    時區：Asia/Taipei (UTC+8) ｜ 最後同步：<span id="last-sync-time" class="font-mono">--:--:--</span>
+                </p>
             </div>
-            <button onclick="exitAdmin()" class="btn-ghost px-3 py-1.5 text-xs">離開後台</button>
+            <div class="flex items-center gap-1.5">
+                <button onclick="toggleSoundAlert()" id="sound-toggle-btn" title="新打卡完成音效提醒"
+                    class="btn-ghost px-2.5 py-1.5 text-xs flex items-center gap-1">
+                    <i id="sound-toggle-icon" class="fa-solid fa-volume-xmark"></i>
+                </button>
+                <button onclick="manualRefreshAdmin()" class="btn-ghost px-2.5 py-1.5 text-xs flex items-center gap-1">
+                    <i id="manual-sync-icon" class="fa-solid fa-rotate"></i> 同步
+                </button>
+                <button onclick="exitAdmin()" class="btn-ghost px-3 py-1.5 text-xs">離開後台</button>
+            </div>
         </div>
 
+        <!-- Live Alert Banner (appears when a new 7-stamp completion is detected) -->
+        <div id="live-alert-banner" class="hidden rounded-xl p-3 border flex items-center justify-between gap-2 text-xs font-bold"
+            style="background:rgba(27,107,67,0.14); border-color:rgba(27,107,67,0.35); color:#165736;">
+            <span class="flex items-center gap-2">
+                <i class="fa-solid fa-bell"></i>
+                <span id="live-alert-text">偵測到新的 7 組打卡完成！</span>
+            </span>
+            <button onclick="document.getElementById('live-alert-banner').classList.add('hidden')" class="opacity-70 hover:opacity-100">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <!-- Mode Warning Banner (shown when neither GAS nor Firebase is configured) -->
+        <div id="demo-mode-banner" class="hidden rounded-xl p-3 border text-[11px] leading-relaxed"
+            style="background:rgba(180,120,20,0.10); border-color:rgba(180,120,20,0.28); color:#7a5210;">
+            <div class="font-bold flex items-center gap-1.5 mb-0.5">
+                <i class="fa-solid fa-triangle-exclamation"></i> 目前為本機展示模式（尚未連接雲端後端）
+            </div>
+            請在下方「Excel 即時連線與後端設定」貼上您的 Google Apps Script 網址，即可讓所有參觀者的手機打卡即時同步至此後台與 Excel。
+        </div>
+
+        <!-- 4 KPI Cards -->
         <div class="grid grid-cols-2 gap-3">
-            <div class="rounded-xl p-3.5 border border-[var(--border)]" style="background:rgba(42,53,96,0.07);">
-                <span class="text-[11px] font-medium block" style="color:var(--muted);">最高集滿日（本週）</span>
-                <span id="highlight-best-complete-date" class="text-sm font-bold block mt-0.5" style="color:var(--ink);">--</span>
-                <span id="highlight-best-complete-count" class="text-xs font-mono font-bold block mt-1" style="color:var(--navy);">0 次集滿</span>
+            <div id="kpi-today-comp-card" class="rounded-xl p-3.5 border-2 transition-all" style="background:rgba(42,53,96,0.10); border-color:var(--navy);">
+                <span class="text-[11px] font-bold flex items-center justify-between" style="color:var(--navy);">
+                    <span>今日完成 7 組人數</span>
+                    <span id="stat-today-date" class="font-mono text-[10px] opacity-75">--</span>
+                </span>
+                <div class="flex items-baseline gap-1.5 mt-1">
+                    <span id="stat-today-completions" class="text-2xl font-black font-mono" style="color:var(--ink);">0</span>
+                    <span class="text-xs font-bold" style="color:var(--navy);">人</span>
+                </div>
+                <span id="stat-today-rate" class="text-[10px] font-mono block mt-1" style="color:var(--muted);">完成率 0%</span>
             </div>
-            <div class="rounded-xl p-3.5 border border-[var(--border)]" style="background:rgba(42,53,96,0.07);">
-                <span class="text-[11px] font-medium block" style="color:var(--muted);">最高流量日（本週）</span>
-                <span id="highlight-best-visit-date" class="text-sm font-bold block mt-0.5" style="color:var(--ink);">--</span>
-                <span id="highlight-best-visit-count" class="text-xs font-mono font-bold block mt-1" style="color:var(--navy-lt);">0 次訪問</span>
+
+            <div class="rounded-xl p-3.5 border border-[var(--border)]" style="background:rgba(42,53,96,0.06);">
+                <span class="text-[11px] font-medium block" style="color:var(--muted);">今日頁面訪問數</span>
+                <div class="flex items-baseline gap-1.5 mt-1">
+                    <span id="stat-today-visits" class="text-2xl font-black font-mono" style="color:var(--ink);">0</span>
+                    <span class="text-xs font-medium" style="color:var(--muted);">次</span>
+                </div>
+                <span class="text-[10px] block mt-1" style="color:var(--muted);">每日即時流量統計</span>
+            </div>
+
+            <div class="rounded-xl p-3.5 border border-[var(--border)]" style="background:rgba(42,53,96,0.06);">
+                <span class="text-[11px] font-medium block" style="color:var(--muted);">累計完成 7 組總人數</span>
+                <div class="flex items-baseline gap-1.5 mt-1">
+                    <span id="stat-total-completions" class="text-xl font-black font-mono" style="color:var(--ink);">0</span>
+                    <span class="text-xs font-medium" style="color:var(--muted);">人</span>
+                </div>
+                <span id="stat-total-visits" class="text-[10px] font-mono block mt-1" style="color:var(--muted);">總訪問 0 次</span>
+            </div>
+
+            <div class="rounded-xl p-3.5 border border-[var(--border)]" style="background:rgba(42,53,96,0.06);">
+                <span class="text-[11px] font-medium block" style="color:var(--muted);">最高完成日（近7日）</span>
+                <span id="highlight-best-complete-date" class="text-sm font-bold block mt-1 font-mono" style="color:var(--ink);">--</span>
+                <span id="highlight-best-complete-count" class="text-xs font-mono font-bold block mt-1" style="color:var(--navy);">0 人完成</span>
             </div>
         </div>
 
+        <!-- 7-day Chart -->
         <div class="rounded-xl p-4 border border-[var(--border)] space-y-3" style="background:rgba(42,53,96,0.05);">
             <div class="flex justify-between items-center">
                 <span class="text-xs font-bold" style="color:var(--navy);">
-                    <i class="fa-solid fa-chart-area mr-1" style="color:var(--navy-lt);"></i>7日趨勢
+                    <i class="fa-solid fa-chart-area mr-1" style="color:var(--navy-lt);"></i>7日趨勢（完成人數 vs 訪問數）
                 </span>
                 <span class="text-[10px] font-mono" style="color:var(--muted);">Asia/Taipei</span>
             </div>
             <div class="h-44 w-full"><canvas id="analyticsChart"></canvas></div>
         </div>
 
+        <!-- Daily Settlement Table -->
         <div class="space-y-2">
             <h4 class="text-xs font-bold flex items-center gap-1.5" style="color:var(--muted);">
-                <i class="fa-solid fa-table-list text-xs" style="color:var(--navy-lt);"></i> 日結算（最近 7 天）
+                <i class="fa-solid fa-table-list text-xs" style="color:var(--navy-lt);"></i> 每日結算明細（完成 7 組打卡人數）
             </h4>
             <div class="overflow-x-auto rounded-xl border border-[var(--border)]">
                 <table class="w-full text-left admin-table">
                     <thead style="background:rgba(42,53,96,0.07);">
                         <tr>
                             <th class="p-2.5">日期</th>
-                            <th class="p-2.5 text-center">集滿次數</th>
+                            <th class="p-2.5 text-center">完成7組人數</th>
                             <th class="p-2.5 text-center">訪問次數</th>
+                            <th class="p-2.5 text-center">完成率</th>
                         </tr>
                     </thead>
                     <tbody id="settlement-table-body">
-                        <tr><td colspan="3" class="p-3 text-center" style="color:var(--muted);">資料加載中…</td></tr>
+                        <tr><td colspan="4" class="p-3 text-center" style="color:var(--muted);">資料加載中…</td></tr>
                     </tbody>
                 </table>
             </div>
+        </div>
+
+        <!-- Recent Completions Live Feed -->
+        <div class="space-y-2">
+            <div class="flex justify-between items-center">
+                <h4 class="text-xs font-bold flex items-center gap-1.5" style="color:var(--muted);">
+                    <i class="fa-solid fa-bolt text-xs" style="color:var(--navy-lt);"></i> 最新完成 7 組打卡紀錄（即時動態）
+                </h4>
+                <span id="recent-logs-count" class="text-[10px] font-mono" style="color:var(--muted);">0 筆</span>
+            </div>
+            <div id="recent-completions-list" class="max-h-44 overflow-y-auto rounded-xl border border-[var(--border)] divide-y divide-[var(--border)]" style="background:rgba(216,209,199,0.35);">
+                <div class="p-3 text-center text-xs" style="color:var(--muted);">尚無完成紀錄</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Excel Live Connection & Export Card -->
+    <div class="card p-5 space-y-4">
+        <div class="flex flex-wrap justify-between items-center gap-2 border-b border-[var(--border)] pb-3">
+            <div>
+                <h2 class="font-bold text-base flex items-center gap-2" style="color:var(--ink);">
+                    <i class="fa-solid fa-file-excel text-sm" style="color:#1b6b43;"></i> Excel 直接連線與匯出
+                </h2>
+                <p class="text-[11px] mt-0.5" style="color:var(--muted);">可一鍵下載 .xlsx 報表，或讓電腦版 Excel 直接從網路即時更新</p>
+            </div>
+            <button onclick="exportToExcel()" class="btn-primary px-3.5 py-2 text-xs flex items-center gap-1.5" style="background:#1b6b43; color:#fff;">
+                <i class="fa-solid fa-download"></i> 一鍵匯出 Excel (.xlsx)
+            </button>
+        </div>
+
+        <!-- Excel Web Query URLs -->
+        <div class="space-y-3">
+            <div class="space-y-1.5">
+                <label class="text-[11px] font-bold block" style="color:var(--navy);">
+                    1. Excel 即時連線網址 — 每日統計（複製貼入 Excel「資料 → 從 Web」）
+                </label>
+                <div class="flex gap-2">
+                    <input type="text" id="excel-daily-url" readonly placeholder="請先設定下方 Google Apps Script 網址"
+                        class="w-full font-mono text-[11px]">
+                    <button onclick="copyExcelUrl('excel-daily-url')" class="btn-ghost px-3 py-1.5 text-xs whitespace-nowrap">
+                        <i class="fa-regular fa-copy mr-1"></i>複製
+                    </button>
+                </div>
+            </div>
+
+            <div class="space-y-1.5">
+                <label class="text-[11px] font-bold block" style="color:var(--navy);">
+                    2. Excel 即時連線網址 — 完成 7 組打卡明細（每位完成者時間與卡號）
+                </label>
+                <div class="flex gap-2">
+                    <input type="text" id="excel-logs-url" readonly placeholder="請先設定下方 Google Apps Script 網址"
+                        class="w-full font-mono text-[11px]">
+                    <button onclick="copyExcelUrl('excel-logs-url')" class="btn-ghost px-3 py-1.5 text-xs whitespace-nowrap">
+                        <i class="fa-regular fa-copy mr-1"></i>複製
+                    </button>
+                </div>
+            </div>
+
+            <div class="rounded-xl border border-[var(--border)] p-3 text-[11px] space-y-1" style="background:rgba(42,53,96,0.05); color:var(--navy);">
+                <div class="font-bold flex items-center gap-1.5">
+                    <i class="fa-solid fa-circle-info" style="color:var(--navy-lt);"></i> 電腦版 Excel 自動即時同步設定步驟
+                </div>
+                <ol class="list-decimal list-inside space-y-0.5" style="color:var(--muted);">
+                    <li>開啟 Excel → 上方選單點選 <strong style="color:var(--navy);">「資料」→「從 Web」</strong>（或「取得資料 → 從其他來源 → 從 Web」）。</li>
+                    <li>貼上上方「每日統計」網址 → 若詢問編碼，檔案原點選 <strong style="color:var(--navy);">65001: Unicode (UTF-8)</strong> → 按 <strong style="color:var(--navy);">「載入」</strong>。</li>
+                    <li>點選 Excel 上方 <strong style="color:var(--navy);">「資料」→「全部重新整理」旁箭頭 →「連線內容」</strong>。</li>
+                    <li>勾選 <strong style="color:var(--navy);">「每隔 1 分鐘重新整理」</strong> 與 <strong style="color:var(--navy);">「開啟檔案時重新整理資料」</strong> 即可實時同步！</li>
+                </ol>
+            </div>
+        </div>
+
+        <!-- GAS Backend URL Configurator -->
+        <div class="pt-3 border-t border-[var(--border)] space-y-2">
+            <div class="flex justify-between items-center">
+                <label class="text-[11px] font-bold" style="color:var(--ink);">
+                    <i class="fa-solid fa-plug mr-1" style="color:var(--navy-lt);"></i> Google Apps Script 後端網址設定
+                </label>
+                <span id="gas-conn-status" class="text-[10px] font-mono" style="color:var(--muted);">未設定</span>
+            </div>
+            <div class="flex gap-2">
+                <input type="text" id="gas-url-input" placeholder="https://script.google.com/macros/s/.../exec"
+                    class="w-full font-mono text-xs">
+                <button onclick="saveAndTestGasUrl()" class="btn-primary px-3.5 py-2 text-xs whitespace-nowrap">儲存並連線</button>
+            </div>
+            <p class="text-[10px] leading-relaxed" style="color:var(--muted);">
+                提示：在此輸入可立即於本機測試即時連線；正式開放展覽時，請將此網址填入 HTML 內的 <code class="font-mono">BACKEND_CONFIG.gasWebAppUrl</code>，所有參觀者的手機才會共同回傳至同一個後台。
+            </p>
         </div>
     </div>
 
@@ -522,10 +723,49 @@
     </div>
 </div>
 
+<script>
+    // 預先定義全域彈窗關閉與顯示函式，確保任何時候點擊按鈕都能即時回應
+    window.closeMessageModal = function() {
+        const modal = document.getElementById('message-modal');
+        if (modal) modal.classList.add('hidden');
+    };
+
+    window.showMessage = function(title, body, type = 'info') {
+        const modal = document.getElementById('message-modal');
+        const iconEl = document.getElementById('msg-icon');
+        const iconBox = document.getElementById('msg-icon-box');
+        document.getElementById('msg-title').innerText = title;
+        document.getElementById('msg-body').innerText = body;
+
+        if (type === 'success') {
+            iconEl.className = 'fa-solid fa-circle-check';
+            iconBox.style.color = '#1b6b43';
+        } else if (type === 'error') {
+            iconEl.className = 'fa-solid fa-circle-exclamation';
+            iconBox.style.color = '#a33';
+        } else if (type === 'gift') {
+            iconEl.className = 'fa-solid fa-gift';
+            iconBox.style.color = 'var(--navy)';
+        } else {
+            iconEl.className = 'fa-solid fa-circle-info';
+            iconBox.style.color = 'var(--navy)';
+        }
+        modal.classList.remove('hidden');
+    };
+</script>
+
 <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, getDoc, setDoc, updateDoc, increment, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getFirestore, doc, getDoc, setDoc, updateDoc, increment, collection, getDocs, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // ════════════════════════════════════════════════════════════════════
+    // ★ 正式後端設定區：已填入 Google Apps Script 部署後的 /exec 網址 ★
+    // ════════════════════════════════════════════════════════════════════
+    const BACKEND_CONFIG = {
+        gasWebAppUrl: 'https://script.google.com/macros/s/AKfycbxwN4qs7yzNmJlF2MJTl2VQeTsDGoXRlHsngYJw0WQbRUQUDY8cDSbUa7dayT248RpB/exec',
+        pollIntervalMs: 5000   // 後台即時偵測自動更新頻率（毫秒，預設 5000 = 每 5 秒）
+    };
 
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'studio-stamp-app';
     const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
@@ -533,13 +773,25 @@
         projectId: "demo-project", storageBucket: "demo-project.appspot.com",
         messagingSenderId: "123456789", appId: "1:123456789:web:abcdef"
     };
+    const isFirebaseConfigured = Boolean(
+        firebaseConfig && firebaseConfig.projectId && firebaseConfig.projectId !== 'demo-project'
+    );
 
-    const app  = initializeApp(firebaseConfig);
-    const auth = getAuth(app);
-    const db   = getFirestore(app);
+    let app = null, auth = null, db = null;
+    if (isFirebaseConfigured) {
+        app  = initializeApp(firebaseConfig);
+        auth = getAuth(app);
+        db   = getFirestore(app);
+    }
 
     let currentUser = null;
     let analyticsChartInstance = null;
+    let adminPollTimer = null;
+    let firestoreUnsubDaily = null;
+    let firestoreUnsubLogs = null;
+    let lastKnownTotalCompletions = null;
+    let latestDashboardSnapshot = null;
+    let soundAlertEnabled = false;
 
     // ── 7 大工作室 ──
     const STUDIOS = [
@@ -552,128 +804,493 @@
         { id: 'bizou',   name: '畢籌會',      code: 'BIZOU-STUDIO', logo: 'LOGO/畢籌會.jpg'         }
     ];
 
-    // ── localStorage 持久化 ──
-    const STORAGE_KEY = 'studio-stamp-progress';
+    // ── LocalStorage / SessionStorage 持久化儲存鍵值 ──
+    const STORAGE_KEY          = 'studio_stamp_progress_v1';
+    const STORAGE_BACKUP_KEY   = 'studio_stamp_progress_backup_v1';
+    const COMPLETED_LOGGED_KEY = 'studio_stamp_completed_logged_v2';
+    const CARD_ID_KEY          = 'studio_stamp_card_id_v1';
+    const GAS_URL_STORAGE_KEY  = 'studio_stamp_gas_url_v1';
+    const DEMO_ANALYTICS_KEY   = 'studio_stamp_demo_analytics_v1';
+    const SESSION_VISITED_KEY  = 'studio_stamp_visited_session_v1';
 
-    function loadProgress() {
+    function getActiveGasUrl() {
         try {
-            const raw = localStorage.getItem(STORAGE_KEY);
-            if (raw) {
-                const arr = JSON.parse(raw);
-                if (Array.isArray(arr)) return new Set(arr);
+            const override = localStorage.getItem(GAS_URL_STORAGE_KEY);
+            if (override && override.trim()) return override.trim();
+        } catch {}
+        return (BACKEND_CONFIG.gasWebAppUrl || '').trim();
+    }
+
+    function getBackendMode() {
+        if (getActiveGasUrl()) return 'gas';
+        if (isFirebaseConfigured) return 'firebase';
+        return 'local';
+    }
+
+    function getOrCreateCardId() {
+        try {
+            let cid = localStorage.getItem(CARD_ID_KEY);
+            if (!cid) {
+                const rand = (window.crypto && window.crypto.randomUUID)
+                    ? window.crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()
+                    : Math.random().toString(36).substring(2, 10).toUpperCase();
+                cid = `TKU41-${rand}`;
+                localStorage.setItem(CARD_ID_KEY, cid);
             }
-        } catch (e) {}
+            return cid;
+        } catch {
+            return `TKU41-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+        }
+    }
+
+    const visitorCardId = getOrCreateCardId();
+
+    // 從 localStorage / sessionStorage 讀取既有打卡紀錄（尚未集滿 7 組前刷新不會遺失）
+    function loadSavedProgress() {
+        const validIds = new Set(STUDIOS.map(s => s.id));
+        const candidates = [];
+        try { candidates.push(localStorage.getItem(STORAGE_KEY)); } catch {}
+        try { candidates.push(sessionStorage.getItem(STORAGE_BACKUP_KEY)); } catch {}
+
+        for (const raw of candidates) {
+            if (!raw) continue;
+            try {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) {
+                    const filtered = parsed.filter(id => validIds.has(id));
+                    if (filtered.length > 0) return new Set(filtered);
+                }
+            } catch (err) {
+                console.warn("讀取本機打卡紀錄失敗:", err);
+            }
+        }
         return new Set();
     }
 
+    // 將目前打卡紀錄同時寫入 localStorage 與 sessionStorage 雙重保存
     function saveProgress() {
-        // 集滿後不再需要保留，清除 localStorage
-        if (userProgress.size >= STUDIOS.length) {
-            localStorage.removeItem(STORAGE_KEY);
-        } else {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify([...userProgress]));
+        const serialized = JSON.stringify([...userProgress]);
+        try {
+            localStorage.setItem(STORAGE_KEY, serialized);
+        } catch (err) {
+            console.warn("儲存 localStorage 打卡紀錄失敗:", err);
+        }
+        try {
+            sessionStorage.setItem(STORAGE_BACKUP_KEY, serialized);
+        } catch (err) {
+            console.warn("儲存 sessionStorage 備援紀錄失敗:", err);
         }
     }
 
-    let userProgress = loadProgress();
+    let userProgress = loadSavedProgress();
+    if (userProgress.size > 0) saveProgress();
     let html5QrCode  = null;
 
-    // ── Utils ──
+    // ── Utils (Asia/Taipei) ──
     function getTaipeiDateString(dateObj = new Date()) {
         return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' }).format(dateObj);
     }
-    function getTaipeiISOString() {
-        return new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Taipei' })).toISOString();
+
+    function getTaipeiDateTimeString(dateObj = new Date()) {
+        return new Intl.DateTimeFormat('sv-SE', {
+            timeZone: 'Asia/Taipei',
+            year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', second: '2-digit',
+            hour12: false
+        }).format(dateObj);
     }
 
-    // ── Firebase init ──
-    async function initAuthAndTraffic() {
-        try {
-            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                currentUser = (await signInWithCustomToken(auth, __initial_auth_token)).user;
-            } else {
-                currentUser = (await signInAnonymously(auth)).user;
-            }
-            const dateStr  = getTaipeiDateString();
-            const dailyRef = doc(db, 'artifacts', appId, 'public', 'data', 'daily_analytics', dateStr);
-            const snap     = await getDoc(dailyRef);
-            if (!snap.exists()) {
-                await setDoc(dailyRef, { date: dateStr, timeZone: 'Asia/Taipei', completions: 0, visits: 1 });
-            } else {
-                await updateDoc(dailyRef, { visits: increment(1) });
-            }
-        } catch (err) {
-            console.warn("Firebase offline/fallback:", err);
-        }
+    function getTaipeiTimeOnlyString(dateObj = new Date()) {
+        return new Intl.DateTimeFormat('zh-TW', {
+            timeZone: 'Asia/Taipei',
+            hour: '2-digit', minute: '2-digit', second: '2-digit',
+            hour12: false
+        }).format(dateObj);
     }
 
-    async function recordCompletionToFirebase() {
-        if (!currentUser) return;
-        const dateStr = getTaipeiDateString();
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function playNotificationChime() {
+        if (!soundAlertEnabled) return;
         try {
-            const recordRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'completions'));
-            await setDoc(recordRef, {
-                user_id: currentUser.uid,
-                card_id: `card_${currentUser.uid.slice(0,8)}`,
-                completed_at: getTaipeiISOString(),
-                timeZone: 'Asia/Taipei', date: dateStr
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            const ctx = new AudioCtx();
+            const now = ctx.currentTime;
+            [523.25, 659.25, 783.99].forEach((freq, idx) => {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now + idx * 0.09);
+                gain.gain.setValueAtTime(0.08, now + idx * 0.09);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.25);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now + idx * 0.09);
+                osc.stop(now + idx * 0.09 + 0.26);
             });
-            const dailyRef = doc(db, 'artifacts', appId, 'public', 'data', 'daily_analytics', dateStr);
-            const snap = await getDoc(dailyRef);
-            if (!snap.exists()) {
-                await setDoc(dailyRef, { date: dateStr, timeZone: 'Asia/Taipei', completions: 1, visits: 1 });
-            } else {
-                await updateDoc(dailyRef, { completions: increment(1) });
+        } catch {}
+    }
+
+    // ── Local Demo Store (offline fallback) ──
+    function loadLocalDemoStore() {
+        try {
+            const raw = localStorage.getItem(DEMO_ANALYTICS_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') {
+                    return { daily: parsed.daily || {}, logs: Array.isArray(parsed.logs) ? parsed.logs : [] };
+                }
             }
-        } catch (err) {
-            console.error("recordCompletion error:", err);
+        } catch {}
+        return { daily: {}, logs: [] };
+    }
+
+    function saveLocalDemoStore(store) {
+        try {
+            localStorage.setItem(DEMO_ANALYTICS_KEY, JSON.stringify(store));
+        } catch {}
+    }
+
+    function recordVisitLocal(dateStr) {
+        const store = loadLocalDemoStore();
+        if (!store.daily[dateStr]) store.daily[dateStr] = { date: dateStr, completions: 0, visits: 0 };
+        store.daily[dateStr].visits += 1;
+        saveLocalDemoStore(store);
+    }
+
+    function recordCompletionLocal(dateStr, completedAt, cardId) {
+        const store = loadLocalDemoStore();
+        if (store.logs.some(l => l.cardId === cardId)) return;
+        if (!store.daily[dateStr]) store.daily[dateStr] = { date: dateStr, completions: 0, visits: 0 };
+        store.daily[dateStr].completions += 1;
+        store.daily[dateStr].visits = Math.max(store.daily[dateStr].visits, store.daily[dateStr].completions);
+        store.logs.unshift({ completedAt, date: dateStr, cardId, stampCount: STUDIOS.length });
+        saveLocalDemoStore(store);
+    }
+
+    // ── GAS API helpers ──
+    async function postToGas(payload) {
+        const url = getActiveGasUrl();
+        if (!url) return null;
+        // 使用 text/plain 避免觸發 Google Apps Script 不支援的 CORS OPTIONS 預檢請求
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(payload),
+            redirect: 'follow'
+        });
+        if (!res.ok) throw new Error(`GAS HTTP ${res.status}`);
+        return await res.json();
+    }
+
+    async function fetchStatsFromGas() {
+        const url = getActiveGasUrl();
+        if (!url) return null;
+        const sep = url.includes('?') ? '&' : '?';
+        const res = await fetch(`${url}${sep}action=stats&_t=${Date.now()}`, {
+            method: 'GET',
+            redirect: 'follow'
+        });
+        if (!res.ok) throw new Error(`GAS HTTP ${res.status}`);
+        return await res.json();
+    }
+
+    // ── Backend Traffic & Completion Sync ──
+    async function initAuthAndTraffic() {
+        const dateStr = getTaipeiDateString();
+
+        if (isFirebaseConfigured && auth) {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    currentUser = (await signInWithCustomToken(auth, __initial_auth_token)).user;
+                } else {
+                    currentUser = (await signInAnonymously(auth)).user;
+                }
+            } catch (err) {
+                console.warn("Firebase auth fallback:", err);
+            }
+        }
+
+        // 每個瀏覽器分頁階段僅計入一次訪問，避免重整灌水
+        const alreadyVisitedThisSession = sessionStorage.getItem(SESSION_VISITED_KEY) === dateStr;
+        if (!alreadyVisitedThisSession) {
+            sessionStorage.setItem(SESSION_VISITED_KEY, dateStr);
+            recordVisitLocal(dateStr);
+
+            if (getActiveGasUrl()) {
+                try {
+                    await postToGas({ action: 'visit', date: dateStr, card_id: visitorCardId });
+                } catch (err) {
+                    console.warn("GAS visit sync error:", err);
+                }
+            }
+
+            if (isFirebaseConfigured && db && currentUser) {
+                try {
+                    const dailyRef = doc(db, 'artifacts', appId, 'public', 'data', 'daily_analytics', dateStr);
+                    const snap = await getDoc(dailyRef);
+                    if (!snap.exists()) {
+                        await setDoc(dailyRef, { date: dateStr, timeZone: 'Asia/Taipei', completions: 0, visits: 1 });
+                    } else {
+                        await updateDoc(dailyRef, { visits: increment(1) });
+                    }
+                } catch (err) {
+                    console.warn("Firebase visit fallback:", err);
+                }
+            }
+        }
+
+        // 若上次離線時已集滿 7 點但尚未成功同步，啟動時自動補送
+        if (userProgress.size === STUDIOS.length && localStorage.getItem(COMPLETED_LOGGED_KEY) !== 'synced') {
+            await syncCompletionToBackend();
         }
     }
 
-    // ── Admin analytics ──
-    async function loadAdminAnalyticsDashboard() {
-        const today = new Date();
+    async function syncCompletionToBackend() {
+        if (localStorage.getItem(COMPLETED_LOGGED_KEY) === 'synced') return;
+
+        const dateStr = getTaipeiDateString();
+        const completedAt = getTaipeiDateTimeString();
+        recordCompletionLocal(dateStr, completedAt, visitorCardId);
+
+        const mode = getBackendMode();
+        if (mode === 'local') {
+            localStorage.setItem(COMPLETED_LOGGED_KEY, 'synced');
+            return;
+        }
+
+        let remoteSuccess = false;
+
+        if (getActiveGasUrl()) {
+            try {
+                const resp = await postToGas({
+                    action: 'complete',
+                    card_id: visitorCardId,
+                    date: dateStr,
+                    completed_at: completedAt,
+                    completed_count: STUDIOS.length,
+                    user_agent: navigator.userAgent
+                });
+                if (resp && resp.ok) remoteSuccess = true;
+            } catch (err) {
+                console.error("GAS completion sync error:", err);
+            }
+        }
+
+        if (isFirebaseConfigured && db && currentUser) {
+            try {
+                const recordRef = doc(db, 'artifacts', appId, 'public', 'data', 'completions', visitorCardId);
+                const existing = await getDoc(recordRef);
+                if (!existing.exists()) {
+                    await setDoc(recordRef, {
+                        user_id: currentUser.uid,
+                        card_id: visitorCardId,
+                        completed_at: completedAt,
+                        timeZone: 'Asia/Taipei',
+                        date: dateStr
+                    });
+                    const dailyRef = doc(db, 'artifacts', appId, 'public', 'data', 'daily_analytics', dateStr);
+                    const snap = await getDoc(dailyRef);
+                    if (!snap.exists()) {
+                        await setDoc(dailyRef, { date: dateStr, timeZone: 'Asia/Taipei', completions: 1, visits: 1 });
+                    } else {
+                        await updateDoc(dailyRef, { completions: increment(1) });
+                    }
+                }
+                remoteSuccess = true;
+            } catch (err) {
+                console.error("Firebase recordCompletion error:", err);
+            }
+        }
+
+        if (remoteSuccess) {
+            localStorage.setItem(COMPLETED_LOGGED_KEY, 'synced');
+        }
+    }
+
+    // ── Admin Analytics & Real-time Detection ──
+    function normalizeStatsFromLocal() {
+        const store = loadLocalDemoStore();
+        const today = getTaipeiDateString();
+        const daily = Object.values(store.daily).map(d => ({
+            date: d.date,
+            completions: Number(d.completions) || 0,
+            visits: Number(d.visits) || 0,
+            rate: d.visits > 0 ? Math.round((d.completions / d.visits) * 1000) / 10 : 0
+        })).sort((a, b) => a.date.localeCompare(b.date));
+
+        let totalCompletions = 0, totalVisits = 0, todayCompletions = 0, todayVisits = 0;
+        daily.forEach(r => {
+            totalCompletions += r.completions;
+            totalVisits += r.visits;
+            if (r.date === today) {
+                todayCompletions = r.completions;
+                todayVisits = r.visits;
+            }
+        });
+
+        return {
+            today,
+            todayCompletions,
+            todayVisits,
+            totalCompletions,
+            totalVisits,
+            daily,
+            recentLogs: store.logs.slice(0, 50)
+        };
+    }
+
+    function updateExcelUrlsUI() {
+        const gasUrl = getActiveGasUrl();
+        const dailyEl = document.getElementById('excel-daily-url');
+        const logsEl  = document.getElementById('excel-logs-url');
+        const inputEl = document.getElementById('gas-url-input');
+        const statusEl = document.getElementById('gas-conn-status');
+
+        if (inputEl && document.activeElement !== inputEl) {
+            inputEl.value = gasUrl;
+        }
+
+        if (gasUrl) {
+            const sep = gasUrl.includes('?') ? '&' : '?';
+            dailyEl.value = `${gasUrl}${sep}action=excel_daily`;
+            logsEl.value  = `${gasUrl}${sep}action=excel_logs`;
+            statusEl.innerText = '已設定 GAS 網址';
+            statusEl.style.color = '#1b6b43';
+        } else {
+            dailyEl.value = '';
+            logsEl.value  = '';
+            statusEl.innerText = '尚未設定';
+            statusEl.style.color = 'var(--muted)';
+        }
+    }
+
+    function updateLiveStatusBadge(mode, errorMsg = '') {
+        const badge = document.getElementById('live-status-badge');
+        const dot   = document.getElementById('live-status-dot');
+        const text  = document.getElementById('live-status-text');
+        const demoBanner = document.getElementById('demo-mode-banner');
+
+        if (errorMsg) {
+            badge.style.background = 'rgba(170,50,50,0.12)';
+            badge.style.color = '#a33';
+            dot.style.background = '#a33';
+            text.innerText = '連線異常';
+            demoBanner.classList.add('hidden');
+            return;
+        }
+
+        if (mode === 'gas' || mode === 'firebase') {
+            badge.style.background = 'rgba(27,107,67,0.12)';
+            badge.style.color = '#1b6b43';
+            dot.style.background = '#1b6b43';
+            text.innerText = mode === 'gas' ? '即時偵測中 (GAS)' : '即時監聽中 (Firebase)';
+            demoBanner.classList.add('hidden');
+        } else {
+            badge.style.background = 'rgba(180,120,20,0.12)';
+            badge.style.color = '#7a5210';
+            dot.style.background = '#b47814';
+            text.innerText = '本機展示模式';
+            demoBanner.classList.remove('hidden');
+        }
+    }
+
+    function renderAdminDashboard(stats) {
+        latestDashboardSnapshot = stats;
+        const today = stats.today || getTaipeiDateString();
+
+        // Check if new 7-stamp completions arrived while admin is watching
+        if (lastKnownTotalCompletions !== null && stats.totalCompletions > lastKnownTotalCompletions) {
+            const diff = stats.totalCompletions - lastKnownTotalCompletions;
+            const alertBanner = document.getElementById('live-alert-banner');
+            document.getElementById('live-alert-text').innerText =
+                `偵測到 +${diff} 位新完成 7 組打卡！今日累計 ${stats.todayCompletions} 人完成`;
+            alertBanner.classList.remove('hidden');
+
+            const kpiCard = document.getElementById('kpi-today-comp-card');
+            kpiCard.classList.remove('flash-highlight');
+            void kpiCard.offsetWidth;
+            kpiCard.classList.add('flash-highlight');
+            playNotificationChime();
+        }
+        lastKnownTotalCompletions = stats.totalCompletions;
+
+        // Top KPIs
+        const todayRate = stats.todayVisits > 0
+            ? Math.round((stats.todayCompletions / stats.todayVisits) * 1000) / 10
+            : 0;
+        document.getElementById('stat-today-date').innerText = today.slice(5);
+        document.getElementById('stat-today-completions').innerText = stats.todayCompletions;
+        document.getElementById('stat-today-rate').innerText = `完成率 ${todayRate}%`;
+        document.getElementById('stat-today-visits').innerText = stats.todayVisits;
+        document.getElementById('stat-total-completions').innerText = stats.totalCompletions;
+        document.getElementById('stat-total-visits').innerText = `總訪問 ${stats.totalVisits} 次`;
+        document.getElementById('last-sync-time').innerText = getTaipeiTimeOnlyString();
+
+        // Build last 7 days window
+        const baseToday = new Date();
         const last7Days = [];
         for (let i = 6; i >= 0; i--) {
-            const d = new Date(today);
+            const d = new Date(baseToday);
             d.setDate(d.getDate() - i);
             last7Days.push(getTaipeiDateString(d));
         }
-        const dailyDataMap = {};
-        last7Days.forEach(d => { dailyDataMap[d] = { completions: 0, visits: 0 }; });
 
-        try {
-            const snap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'daily_analytics'));
-            snap.forEach(ds => {
-                const data = ds.data();
-                if (dailyDataMap[data.date]) dailyDataMap[data.date] = { completions: data.completions||0, visits: data.visits||0 };
-            });
-        } catch (err) { console.warn("Analytics fallback:", err); }
+        const dailyMap = {};
+        last7Days.forEach(d => { dailyMap[d] = { date: d, completions: 0, visits: 0, rate: 0 }; });
+        (stats.daily || []).forEach(r => {
+            dailyMap[r.date] = {
+                date: r.date,
+                completions: Number(r.completions) || 0,
+                visits: Number(r.visits) || 0,
+                rate: r.visits > 0 ? Math.round(((Number(r.completions) || 0) / Number(r.visits)) * 1000) / 10 : 0
+            };
+        });
 
-        let maxComp = -1, bestCompDate = '--', maxVisit = -1, bestVisitDate = '--';
+        let maxComp = -1, bestCompDate = '--';
         const compArr = [], visitArr = [];
-        const tableBody = document.getElementById('settlement-table-body');
-        tableBody.innerHTML = '';
-
-        last7Days.forEach(dateStr => {
-            const item = dailyDataMap[dateStr];
+        last7Days.forEach(d => {
+            const item = dailyMap[d];
             compArr.push(item.completions);
             visitArr.push(item.visits);
-            if (item.completions > maxComp) { maxComp = item.completions; bestCompDate = dateStr; }
-            if (item.visits > maxVisit)     { maxVisit = item.visits;     bestVisitDate = dateStr; }
-            const row = document.createElement('tr');
-            row.innerHTML = `
-                <td class="p-2.5 font-mono font-medium">${dateStr}</td>
-                <td class="p-2.5 text-center font-mono font-bold" style="color:var(--navy);">${item.completions}</td>
-                <td class="p-2.5 text-center font-mono font-bold" style="color:var(--navy-lt);">${item.visits}</td>`;
-            tableBody.appendChild(row);
+            if (item.completions > maxComp) {
+                maxComp = item.completions;
+                bestCompDate = d;
+            }
         });
 
         document.getElementById('highlight-best-complete-date').innerText  = bestCompDate;
-        document.getElementById('highlight-best-complete-count').innerText = `${Math.max(0,maxComp)} 次集滿`;
-        document.getElementById('highlight-best-visit-date').innerText     = bestVisitDate;
-        document.getElementById('highlight-best-visit-count').innerText    = `${Math.max(0,maxVisit)} 次訪問`;
+        document.getElementById('highlight-best-complete-count').innerText = `${Math.max(0, maxComp)} 人完成`;
 
+        // Table rows: show all recorded dates + last 7 days sorted descending (newest first)
+        const allDatesSorted = Object.keys(dailyMap).sort((a, b) => b.localeCompare(a));
+        const tableBody = document.getElementById('settlement-table-body');
+        tableBody.innerHTML = '';
+        allDatesSorted.forEach(dateStr => {
+            const item = dailyMap[dateStr];
+            const isToday = dateStr === today;
+            const row = document.createElement('tr');
+            if (isToday) row.style.background = 'rgba(42,53,96,0.06)';
+            row.innerHTML = `
+                <td class="p-2.5 font-mono font-medium">
+                    ${escapeHtml(dateStr)}
+                    ${isToday ? '<span class="ml-1 text-[9px] font-bold px-1.5 py-0.5 rounded" style="background:var(--navy); color:#d8d1c7;">今日</span>' : ''}
+                </td>
+                <td class="p-2.5 text-center font-mono font-bold" style="color:var(--navy);">${item.completions} 人</td>
+                <td class="p-2.5 text-center font-mono" style="color:var(--navy-lt);">${item.visits}</td>
+                <td class="p-2.5 text-center font-mono text-[11px]" style="color:var(--muted);">${item.rate}%</td>`;
+            tableBody.appendChild(row);
+        });
+
+        // Chart.js 7-day trend
         const ctx = document.getElementById('analyticsChart').getContext('2d');
         if (analyticsChartInstance) analyticsChartInstance.destroy();
         analyticsChartInstance = new Chart(ctx, {
@@ -681,20 +1298,300 @@
             data: {
                 labels: last7Days.map(d => d.slice(5)),
                 datasets: [
-                    { label:'集滿', data: compArr,  borderColor:'#2a3560', backgroundColor:'rgba(42,53,96,0.12)', fill:true, tension:0.35, borderWidth:1.5 },
-                    { label:'訪客', data: visitArr, borderColor:'#5a6fa0', backgroundColor:'rgba(90,111,160,0.08)', fill:true, tension:0.35, borderWidth:1.5 }
+                    { label: '完成7組人數', data: compArr,  borderColor: '#2a3560', backgroundColor: 'rgba(42,53,96,0.14)', fill: true, tension: 0.35, borderWidth: 2 },
+                    { label: '頁面訪問數',  data: visitArr, borderColor: '#5a6fa0', backgroundColor: 'rgba(90,111,160,0.08)', fill: true, tension: 0.35, borderWidth: 1.5 }
                 ]
             },
             options: {
-                responsive: true, maintainAspectRatio: false,
-                plugins: { legend: { labels: { color:'#2a3560', font:{ size:10 } } } },
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                plugins: { legend: { labels: { color: '#2a3560', font: { size: 10 } } } },
                 scales: {
-                    x: { ticks:{ color:'#8a8f9c', font:{size:10} }, grid:{ color:'rgba(42,53,96,0.08)' } },
-                    y: { ticks:{ color:'#8a8f9c', precision:0, font:{size:10} }, grid:{ color:'rgba(42,53,96,0.08)' }, beginAtZero:true }
+                    x: { ticks: { color: '#8a8f9c', font: { size: 10 } }, grid: { color: 'rgba(42,53,96,0.08)' } },
+                    y: { ticks: { color: '#8a8f9c', precision: 0, font: { size: 10 } }, grid: { color: 'rgba(42,53,96,0.08)' }, beginAtZero: true }
                 }
             }
         });
+
+        // Recent completions feed
+        const logs = stats.recentLogs || [];
+        document.getElementById('recent-logs-count').innerText = `${logs.length} 筆`;
+        const logContainer = document.getElementById('recent-completions-list');
+        if (logs.length === 0) {
+            logContainer.innerHTML = `<div class="p-3 text-center text-xs" style="color:var(--muted);">尚無完成 7 組打卡紀錄</div>`;
+        } else {
+            logContainer.innerHTML = logs.slice(0, 30).map((log, idx) => `
+                <div class="px-3 py-2 flex items-center justify-between text-[11px]">
+                    <div class="flex items-center gap-2">
+                        <span class="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold"
+                            style="background:rgba(42,53,96,0.10); color:var(--navy);">${idx + 1}</span>
+                        <span class="font-mono font-bold" style="color:var(--ink);">${escapeHtml(log.cardId || '--')}</span>
+                    </div>
+                    <span class="font-mono text-[10px]" style="color:var(--muted);">${escapeHtml(log.completedAt || log.date || '')}</span>
+                </div>
+            `).join('');
+        }
     }
+
+    async function fetchAndRenderAdminStats() {
+        const mode = getBackendMode();
+        updateExcelUrlsUI();
+
+        if (mode === 'gas') {
+            try {
+                const stats = await fetchStatsFromGas();
+                if (stats && stats.ok) {
+                    updateLiveStatusBadge('gas');
+                    renderAdminDashboard(stats);
+                    return true;
+                }
+            } catch (err) {
+                console.warn("GAS stats fetch error:", err);
+                updateLiveStatusBadge('gas', err.message);
+                renderAdminDashboard(normalizeStatsFromLocal());
+                return false;
+            }
+        }
+
+        if (mode === 'local') {
+            updateLiveStatusBadge('local');
+            renderAdminDashboard(normalizeStatsFromLocal());
+            return true;
+        }
+        return false;
+    }
+
+    function stopAdminRealtimeMonitoring() {
+        if (adminPollTimer) {
+            clearInterval(adminPollTimer);
+            adminPollTimer = null;
+        }
+        if (firestoreUnsubDaily) {
+            firestoreUnsubDaily();
+            firestoreUnsubDaily = null;
+        }
+        if (firestoreUnsubLogs) {
+            firestoreUnsubLogs();
+            firestoreUnsubLogs = null;
+        }
+    }
+
+    async function startAdminRealtimeMonitoring() {
+        stopAdminRealtimeMonitoring();
+        lastKnownTotalCompletions = null;
+        updateExcelUrlsUI();
+
+        const mode = getBackendMode();
+        if (mode === 'gas') {
+            await fetchAndRenderAdminStats();
+            adminPollTimer = setInterval(fetchAndRenderAdminStats, BACKEND_CONFIG.pollIntervalMs);
+            return;
+        }
+
+        if (mode === 'firebase' && db) {
+            updateLiveStatusBadge('firebase');
+            const fbState = { daily: [], logs: [] };
+            const rebuildAndRender = () => {
+                const today = getTaipeiDateString();
+                let totalCompletions = 0, totalVisits = 0, todayCompletions = 0, todayVisits = 0;
+                fbState.daily.forEach(r => {
+                    totalCompletions += r.completions;
+                    totalVisits += r.visits;
+                    if (r.date === today) {
+                        todayCompletions = r.completions;
+                        todayVisits = r.visits;
+                    }
+                });
+                renderAdminDashboard({
+                    today,
+                    todayCompletions,
+                    todayVisits,
+                    totalCompletions,
+                    totalVisits,
+                    daily: fbState.daily,
+                    recentLogs: fbState.logs
+                });
+            };
+
+            firestoreUnsubDaily = onSnapshot(
+                collection(db, 'artifacts', appId, 'public', 'data', 'daily_analytics'),
+                snap => {
+                    fbState.daily = [];
+                    snap.forEach(ds => {
+                        const d = ds.data();
+                        fbState.daily.push({
+                            date: d.date,
+                            completions: Number(d.completions) || 0,
+                            visits: Number(d.visits) || 0
+                        });
+                    });
+                    rebuildAndRender();
+                },
+                err => updateLiveStatusBadge('firebase', err.message)
+            );
+
+            firestoreUnsubLogs = onSnapshot(
+                collection(db, 'artifacts', appId, 'public', 'data', 'completions'),
+                snap => {
+                    const logs = [];
+                    snap.forEach(ds => {
+                        const d = ds.data();
+                        logs.push({
+                            completedAt: d.completed_at || '',
+                            date: d.date || '',
+                            cardId: d.card_id || ds.id,
+                            stampCount: STUDIOS.length
+                        });
+                    });
+                    logs.sort((a, b) => String(b.completedAt).localeCompare(String(a.completedAt)));
+                    fbState.logs = logs.slice(0, 50);
+                    rebuildAndRender();
+                }
+            );
+            return;
+        }
+
+        // Local demo mode
+        await fetchAndRenderAdminStats();
+        adminPollTimer = setInterval(fetchAndRenderAdminStats, BACKEND_CONFIG.pollIntervalMs);
+    }
+
+    window.manualRefreshAdmin = async function() {
+        const icon = document.getElementById('manual-sync-icon');
+        icon.classList.add('fa-spin');
+        await fetchAndRenderAdminStats();
+        setTimeout(() => icon.classList.remove('fa-spin'), 400);
+    };
+
+    window.toggleSoundAlert = function() {
+        soundAlertEnabled = !soundAlertEnabled;
+        const icon = document.getElementById('sound-toggle-icon');
+        icon.className = soundAlertEnabled ? 'fa-solid fa-volume-high' : 'fa-solid fa-volume-xmark';
+        if (soundAlertEnabled) playNotificationChime();
+    };
+
+    window.saveAndTestGasUrl = async function() {
+        const input = document.getElementById('gas-url-input');
+        const val = input.value.trim();
+        const statusEl = document.getElementById('gas-conn-status');
+
+        if (!val) {
+            localStorage.removeItem(GAS_URL_STORAGE_KEY);
+            updateExcelUrlsUI();
+            await startAdminRealtimeMonitoring();
+            showMessage('已清除設定', '已切換回預設模式。', 'info');
+            return;
+        }
+
+        if (!val.startsWith('https://script.google.com/')) {
+            showMessage('網址格式不正確', '請輸入 Google Apps Script 部署後的完整網址（開頭為 https://script.google.com/）。', 'error');
+            return;
+        }
+
+        statusEl.innerText = '連線測試中…';
+        statusEl.style.color = 'var(--navy)';
+        try {
+            const sep = val.includes('?') ? '&' : '?';
+            const res = await fetch(`${val}${sep}action=ping&_t=${Date.now()}`, { redirect: 'follow' });
+            const json = await res.json();
+            if (json && json.ok) {
+                localStorage.setItem(GAS_URL_STORAGE_KEY, val);
+                statusEl.innerText = '連線成功';
+                statusEl.style.color = '#1b6b43';
+                updateExcelUrlsUI();
+                await startAdminRealtimeMonitoring();
+                showMessage('後端連線成功！', '已連接 Google Apps Script 後端，您現在可以直接複製上方網址貼入 Excel，並享有即時偵測功能。', 'success');
+            } else {
+                throw new Error('無效的回應格式');
+            }
+        } catch (err) {
+            statusEl.innerText = '連線失敗';
+            statusEl.style.color = '#a33';
+            showMessage('無法連線至 GAS', '請確認部署作業「誰可以存取」已設為「所有人」，且網址結尾為 /exec。', 'error');
+        }
+    };
+
+    window.copyExcelUrl = async function(inputId) {
+        const el = document.getElementById(inputId);
+        if (!el || !el.value) {
+            showMessage('尚無連線網址', '請先於下方輸入並儲存您的 Google Apps Script 網址。', 'info');
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(el.value);
+            showMessage('已複製連線網址', '請開啟電腦版 Excel →「資料」→「從 Web」並貼上此網址。', 'success');
+        } catch {
+            el.select();
+            document.execCommand('copy');
+            showMessage('已複製連線網址', '請開啟電腦版 Excel →「資料」→「從 Web」並貼上此網址。', 'success');
+        }
+    };
+
+    window.exportToExcel = function() {
+        const stats = latestDashboardSnapshot || normalizeStatsFromLocal();
+        const today = stats.today || getTaipeiDateString();
+
+        const dailySheetRows = (stats.daily && stats.daily.length > 0 ? stats.daily : [{
+            date: today, completions: stats.todayCompletions || 0, visits: stats.todayVisits || 0
+        }]).map(r => {
+            const visits = Number(r.visits) || 0;
+            const comp = Number(r.completions) || 0;
+            const rate = visits > 0 ? Math.round((comp / visits) * 1000) / 10 : 0;
+            return {
+                '日期 (Asia/Taipei)': r.date,
+                '完成7組打卡人數': comp,
+                '頁面訪問次數': visits,
+                '完成率(%)': rate
+            };
+        });
+
+        const logRows = (stats.recentLogs || []).map((l, idx) => ({
+            '序號': idx + 1,
+            '完成時間': l.completedAt || '',
+            '日期': l.date || '',
+            '集點卡ID': l.cardId || '',
+            '完成組數': l.stampCount || STUDIOS.length
+        }));
+
+        const studioRows = STUDIOS.map((s, idx) => ({
+            '編號': idx + 1,
+            '工作室名稱': s.name,
+            '打卡代碼': s.code
+        }));
+
+        if (typeof XLSX !== 'undefined') {
+            const wb = XLSX.utils.book_new();
+
+            const wsDaily = XLSX.utils.json_to_sheet(dailySheetRows);
+            wsDaily['!cols'] = [{ wch: 18 }, { wch: 18 }, { wch: 16 }, { wch: 12 }];
+            XLSX.utils.book_append_sheet(wb, wsDaily, '每日統計');
+
+            const wsLogs = XLSX.utils.json_to_sheet(logRows.length > 0 ? logRows : [{
+                '序號': '', '完成時間': '', '日期': '', '集點卡ID': '尚無完成紀錄', '完成組數': ''
+            }]);
+            wsLogs['!cols'] = [{ wch: 8 }, { wch: 22 }, { wch: 14 }, { wch: 18 }, { wch: 10 }];
+            XLSX.utils.book_append_sheet(wb, wsLogs, '完成7組明細');
+
+            const wsStudios = XLSX.utils.json_to_sheet(studioRows);
+            wsStudios['!cols'] = [{ wch: 8 }, { wch: 18 }, { wch: 18 }];
+            XLSX.utils.book_append_sheet(wb, wsStudios, '7大工作室清單');
+
+            XLSX.writeFile(wb, `轉譯中_集點卡統計_${today}.xlsx`);
+            return;
+        }
+
+        // Fallback CSV download
+        const header = '日期,完成7組打卡人數,頁面訪問次數,完成率(%)\r\n';
+        const body = dailySheetRows.map(r =>
+            `${r['日期 (Asia/Taipei)']},${r['完成7組打卡人數']},${r['頁面訪問次數']},${r['完成率(%)']}`
+        ).join('\r\n');
+        const blob = new Blob(['\uFEFF' + header + body], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `轉譯中_集點卡統計_${today}.csv`;
+        link.click();
+    };
 
     // ── Stamp grid ──
     function renderStampGrid() {
@@ -734,7 +1631,9 @@
             claimBtn.disabled = false;
             claimBtn.classList.remove('reward-locked');
             claimBtn.classList.add('reward-unlocked');
-            claimBtn.onclick = () => alert('🎉 恭喜！請向現場工作人員出示此畫面領取限定紀念品！');
+            claimBtn.onclick = () => showMessage('🎉 恭喜集滿 7 大工作室！', '請向現場工作人員出示此畫面，即可領取限定紀念品！', 'gift');
+
+            syncCompletionToBackend();
         } else {
             rewardText.innerText = `還差 ${STUDIOS.length - count} 個工作室即可領取`;
             rewardText.style.color = 'var(--muted)';
@@ -793,6 +1692,7 @@
         errorMsg.classList.add('hidden');
         spinner.classList.remove('hidden');
         modal.classList.remove('hidden');
+        document.body.style.overflow = 'hidden';
         if (!html5QrCode) html5QrCode = new Html5Qrcode("qr-reader");
         const cfg = { fps: 10, qrbox: { width: 220, height: 220 } };
         try {
@@ -816,10 +1716,14 @@
 
     window.stopCameraScan = function() {
         const modal = document.getElementById('scanner-modal');
-        if (html5QrCode && html5QrCode.isScanning) {
-            html5QrCode.stop().then(() => modal.classList.add('hidden')).catch(() => modal.classList.add('hidden'));
-        } else {
+        const hideModal = () => {
             modal.classList.add('hidden');
+            document.body.style.overflow = '';
+        };
+        if (html5QrCode && html5QrCode.isScanning) {
+            html5QrCode.stop().then(hideModal).catch(hideModal);
+        } else {
+            hideModal();
         }
     };
 
@@ -831,16 +1735,18 @@
 
     function processCheckInCode(code) {
         const matched = STUDIOS.find(s => s.code.toUpperCase() === code.toUpperCase());
-        if (!matched)              { alert(`❌ 無效的打卡碼（${code}），請確認是否為 7 大工作室專屬碼！`); return; }
-        if (userProgress.has(matched.id)) { alert(`⚠️ 您已完成「${matched.name}」的打卡，不可重複！`); return; }
+        if (!matched) {
+            showMessage('無效的打卡碼', `代碼「${code}」無效，請確認是否為 7 大工作室專屬碼！`, 'error');
+            return;
+        }
+        if (userProgress.has(matched.id)) {
+            showMessage('已完成打卡', `您已經完成「${matched.name}」的打卡紀錄，無需重複集點！`, 'info');
+            return;
+        }
         userProgress.add(matched.id);
         saveProgress();
         renderStampGrid();
-        alert(`✅ 成功完成「${matched.name}」打卡！`);
-        // 恰好在這一次打卡讓總數達到上限，才向 Firebase 寫入集滿紀錄
-        if (userProgress.size === STUDIOS.length) {
-            recordCompletionToFirebase();
-        }
+        showMessage('打卡成功！', `已為您紀錄「${matched.name}」的集點徽章（目前進度 ${userProgress.size} / ${STUDIOS.length}）`, 'success');
     }
 
     window.toggleManualInput = function() { document.getElementById('manual-input-box').classList.toggle('hidden'); };
@@ -857,6 +1763,7 @@
         document.getElementById('admin-password-input').value = '';
         document.getElementById('admin-login-err').classList.add('hidden');
         document.getElementById('admin-login-modal').classList.remove('hidden');
+        setTimeout(() => document.getElementById('admin-password-input').focus(), 50);
     };
     window.closeAdminModal = function() { document.getElementById('admin-login-modal').classList.add('hidden'); };
     window.verifyAdminPassword = function() {
@@ -864,7 +1771,7 @@
         if (pwd === 'tku41') {
             closeAdminModal();
             switchTab('admin');
-            loadAdminAnalyticsDashboard();
+            startAdminRealtimeMonitoring();
         } else {
             document.getElementById('admin-login-err').classList.remove('hidden');
         }
@@ -875,6 +1782,7 @@
         const cardBtn    = document.getElementById('tab-card-btn');
         const adminBtn   = document.getElementById('tab-admin-btn');
         if (tab === 'card') {
+            stopAdminRealtimeMonitoring();
             main.classList.remove('hidden');
             adminPanel.classList.add('hidden');
             cardBtn.className  = 'tab-active px-3 py-1.5 text-xs font-semibold transition-all';
@@ -894,6 +1802,25 @@
         renderStampGrid();
         renderAdminQRList();
         initAuthAndTraffic();
+
+        // 頁面重新整理或背景切換前再次確保未集滿的進度已妥善保存
+        window.addEventListener('beforeunload', () => {
+            if (userProgress.size > 0 && userProgress.size < STUDIOS.length) {
+                saveProgress();
+            }
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden' && userProgress.size > 0 && userProgress.size < STUDIOS.length) {
+                saveProgress();
+            }
+        });
+
+        document.getElementById('admin-password-input')?.addEventListener('keydown', e => {
+            if (e.key === 'Enter') verifyAdminPassword();
+        });
+        document.getElementById('manual-code-input')?.addEventListener('keydown', e => {
+            if (e.key === 'Enter') submitManualCode();
+        });
     });
 </script>
 </body>
