@@ -845,7 +845,7 @@
 
     const visitorCardId = getOrCreateCardId();
 
-    // 從 localStorage / sessionStorage 讀取既有打卡紀錄（尚未集滿 7 組前刷新不會遺失）
+    // 從 localStorage / sessionStorage 讀取既有打卡紀錄（尚未集滿 7 組前刷新不會遺失；若已集滿 7 組則於刷新後重置回初始頁面）
     function loadSavedProgress() {
         const validIds = new Set(STUDIOS.map(s => s.id));
         const candidates = [];
@@ -858,6 +858,10 @@
                 const parsed = JSON.parse(raw);
                 if (Array.isArray(parsed)) {
                     const filtered = parsed.filter(id => validIds.has(id));
+                    if (filtered.length >= STUDIOS.length) {
+                        clearSavedProgress();
+                        return new Set();
+                    }
                     if (filtered.length > 0) return new Set(filtered);
                 }
             } catch (err) {
@@ -865,6 +869,11 @@
             }
         }
         return new Set();
+    }
+
+    function clearSavedProgress() {
+        try { localStorage.removeItem(STORAGE_KEY); } catch {}
+        try { sessionStorage.removeItem(STORAGE_BACKUP_KEY); } catch {}
     }
 
     // 將目前打卡紀錄同時寫入 localStorage 與 sessionStorage 雙重保存
@@ -883,7 +892,7 @@
     }
 
     let userProgress = loadSavedProgress();
-    if (userProgress.size > 0) saveProgress();
+    if (userProgress.size > 0 && userProgress.size < STUDIOS.length) saveProgress();
     let html5QrCode  = null;
 
     // ── Utils (Asia/Taipei) ──
